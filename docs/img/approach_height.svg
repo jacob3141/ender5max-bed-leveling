@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 360" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="980" height="360" fill="#ffffff"/>
+  <text x="490" y="28" text-anchor="middle" font-size="20" font-weight="bold" fill="#222">Why the approach height matters on a springy plate</text>
+
+  <!-- left case -->
+  <g transform="translate(20,50)">
+    <text x="220" y="10" text-anchor="middle" font-size="15" font-weight="bold" fill="#c1121f">ABOVE = 0.25 mm (old)</text>
+    <path d="M20,200 L200,200 C260,200 280,140 440,140" fill="none" stroke="#3a5a8c" stroke-width="4"/>
+    <text x="40" y="225" fill="#3a5a8c">previous point (low)</text>
+    <text x="440" y="130" text-anchor="end" fill="#3a5a8c">next point is 0.3 mm higher</text>
+    <line x1="20" y1="175" x2="440" y2="175" stroke="#c1121f" stroke-dasharray="6 4"/>
+    <text x="30" y="168" fill="#c1121f">nozzle lowered fast to previous z + 0.25</text>
+    <polygon points="380,150 400,150 390,176" fill="#555"/>
+    <path d="M330,140 C360,140 370,176 390,176 C410,176 420,140 440,140" fill="none" stroke="#c1121f" stroke-width="2"/>
+    <text x="220" y="270" text-anchor="middle" fill="#c1121f">nozzle is already pressing the plate down</text>
+    <text x="220" y="288" text-anchor="middle" fill="#c1121f">before the measurement starts → reads too low</text>
+    <text x="220" y="306" text-anchor="middle" fill="#c1121f">or "contact too early" (measured: up to 0.3 mm)</text>
+  </g>
+
+  <!-- right case -->
+  <g transform="translate(510,50)">
+    <text x="220" y="10" text-anchor="middle" font-size="15" font-weight="bold" fill="#2d6a4f">ABOVE = 0.6 mm (now)</text>
+    <path d="M20,200 L200,200 C260,200 280,140 440,140" fill="none" stroke="#3a5a8c" stroke-width="4"/>
+    <line x1="20" y1="115" x2="440" y2="115" stroke="#2d6a4f" stroke-dasharray="6 4"/>
+    <text x="30" y="108" fill="#2d6a4f">nozzle lowered fast to previous z + 0.6</text>
+    <polygon points="380,90 400,90 390,116" fill="#555"/>
+    <line x1="390" y1="118" x2="390" y2="138" stroke="#2d6a4f" stroke-width="2" stroke-dasharray="3 3"/>
+    <text x="400" y="132" fill="#2d6a4f">free air</text>
+    <text x="220" y="270" text-anchor="middle" fill="#2d6a4f">contact is always approached from free air,</text>
+    <text x="220" y="288" text-anchor="middle" fill="#2d6a4f">the baseline is recorded before touching</text>
+    <text x="220" y="306" text-anchor="middle" fill="#2d6a4f">costs ≈ 0.7 s per point</text>
+  </g>
+</svg>

@@ -1,0 +1,881 @@
+--- reference/prtouch_v2.stock.py	2026-12-06 01:39:28.850240600 +0100
++++ klippy/extras/prtouch_v2.py	2026-12-06 01:39:28.190558100 +0100
+@@ -7,6 +7,8 @@
+ import time
+ import socket
+ from . import probe
++from . import bed_mesh as _bm_mod
++from . import static_fit as _sfit
+ import math
+ import random
+ import threading
+@@ -55,6 +57,16 @@
+ 
+ 
+ # PRTouch "endstop" wrapper
++class _StaticConstHeaterCtl:
++    # Ersetzt waehrend der Messung die PID-Regelung: konstante Heizleistung, kein Nachregeln.
++    def __init__(self, heater, duty):
++        self.heater = heater
++        self.duty = duty
++    def temperature_update(self, read_time, temp, target_temp):
++        self.heater.set_pwm(read_time, self.duty)
++    def check_busy(self, eventtime, smoothed_temp, target_temp):
++        return False
++
+ class PRTouchEndstopWrapper:
+     def __init__(self, config):
+         self.config = config
+@@ -117,6 +129,7 @@
+ 
+         # 5. Speed Cfg
+         self.tri_z_down_spd     = config.getfloat('speed', default=(10 if self.use_adc else 2.5), minval=0.1, maxval=(30 if self.use_adc else 5)) # speed
++        self.tri_z_fine_spd     = config.getfloat('fine_speed', default=self.tri_z_down_spd, minval=0.1, maxval=(30 if self.use_adc else 5)) # fine/precision descent speed
+         self.tri_z_up_spd       = config.getfloat('lift_speed', self.tri_z_down_spd * (1.0 if self.use_adc else 2.0), minval=0.1, maxval=100)
+         self.rdy_xy_spd         = config.getfloat('rdy_xy_spd', default=(300 if self.use_adc else 200), minval=1, maxval=1000)
+         self.rdy_z_spd          = config.getfloat('rdy_z_spd', default=self.tri_z_up_spd, minval=1, maxval=50)
+@@ -141,9 +154,37 @@
+         self.min_z              = config.getsection('stepper_z').getfloat('position_min', default=-10, minval=-20, maxval=100)
+         self.g29_down_min_z     = config.getfloat('g29_down_min_z', default=25, minval=5, maxval=500)
+         self.probe_min_3err     = config.getfloat('probe_min_3err', default=0.1, minval=0.01, maxval=1)
++        # --- Statische Kontaktbestimmung (Stillstands-Messung) ---
++        self.static_probe       = config.getboolean('static_probe', default=False)
++        self.static_pre_mm      = config.getfloat('static_pre_mm', default=0.10, minval=0.02, maxval=0.5)
++        self.static_post_mm     = config.getfloat('static_post_mm', default=0.10, minval=0.02, maxval=0.5)
++        self.static_step_mm     = config.getfloat('static_step_mm', default=0.005, minval=0.0012, maxval=0.05)
++        self.static_avg_cnt     = config.getint('static_avg_cnt', default=4, minval=1, maxval=32)
++        self.static_settle_ms   = config.getint('static_settle_ms', default=50, minval=0, maxval=1000)
++        self.static_contact_cnt = config.getint('static_contact_cnt', default=3000, minval=100, maxval=200000)
++        self.static_force_limit = config.getint('static_force_limit', default=30000, minval=1000, maxval=400000)
++        self.static_need_pts    = config.getint('static_need_pts', default=5, minval=3, maxval=30)
++        self.static_speed       = config.getfloat('static_speed', default=1.0, minval=0.1, maxval=5)
++        self.static_max_dev     = config.getfloat('static_max_dev', default=0.15, minval=0.02, maxval=1)
++        self.static_min_slope   = config.getfloat('static_min_slope', default=250., minval=0., maxval=5000.)
++        self.static_agree_tol   = config.getfloat('static_agree_tol', default=0.010, minval=0.001, maxval=0.1)
++        self.static_heater_off  = config.getboolean('static_heater_off', default=True)
++        self.static_heater_off_ms = config.getint('static_heater_off_ms', default=15000, minval=0, maxval=60000)
++        self.static_win_up      = config.getfloat('static_win_up', default=0.8, minval=0., maxval=5.)
++        self.static_win_timeout = config.getfloat('static_win_timeout', default=120., minval=10., maxval=600.)
++        self.static_win_meas    = config.getfloat('static_win_meas', default=0.5, minval=-2., maxval=5.)
++        self.static_win_boost   = config.getfloat('static_win_boost', default=5.0, minval=0., maxval=20.)
++        self._static_no_window  = False
++        self.static_bed_hold    = config.getboolean('static_bed_hold', default=False)
++        self.static_bed_hold_ms = config.getint('static_bed_hold_ms', default=1000, minval=0, maxval=30000)
++        self._bed_hold_old_ctl  = None
++        self.static_pwm_tau_s   = config.getfloat('static_pwm_tau_s', default=45., minval=5., maxval=600.)
++        self._static_pwm_ema    = None
++        config.get_printer().register_event_handler('klippy:ready', self._static_ema_ready)
++        self.static_coarse_speed = config.getfloat('static_coarse_speed', default=0.5, minval=0.1, maxval=5)
+         self.step_base          = config.getint('step_base', 1, minval=1, maxval=10) 
+         self.g28_wait_cool_down = config.getboolean('g28_wait_cool_down', default=False)
+-        self.best_above_z       = config.getfloat('best_above_z', default=(3 if self.use_adc else 2), minval=2, maxval=10) # above 
++        self.best_above_z       = config.getfloat('best_above_z', default=(3 if self.use_adc else 2), minval=0.5, maxval=10) # above (minval von 2 auf 0.5 gesenkt)
+         self.safe_z_dead_dis    = config.getfloat('safe_z_dead_dis', default=2, minval=0, maxval=10)
+         # 7. Fan Cfg
+         self.fan_heat_min_spd   = config.getfloat('fan_heat_min_spd', default=0.3, minval=0, maxval=255) 
+@@ -192,6 +233,13 @@
+         self.gcode.register_command('READ_PRES', self.cmd_READ_PRES, desc=self.cmd_READ_PRES_help)
+         self.gcode.register_command('TEST_SWAP', self.cmd_TEST_SWAP, desc=self.cmd_TEST_SWAP_help)
+         self.gcode.register_command('DEAL_AVGS', self.cmd_DEAL_AVGS, desc=self.cmd_DEAL_AVGS_help)
++        self.gcode.register_command('STATIC_HOME_Z', self.cmd_STATIC_HOME_Z, desc='Z-Homing: grob (alte Methode) + exakte Messung in der Mitte')
++        self.gcode.register_command('STATIC_HOME', self.cmd_STATIC_HOME, desc='Homing: grob (alte Methode) + exakte Messung in der Mitte, Nullpunkt setzen')
++        self.gcode.register_command('STATIC_MESH2', self.cmd_STATIC_MESH2, desc='Mesh: pro Punkt aufheizen, abschalten, bei Solltemperatur fallend messen')
++        self.gcode.register_command('PRTOUCH_SET', self.cmd_PRTOUCH_SET, desc='Laufzeit: SPEED=<mm/s> STATIC=<0|1>')
++        self.gcode.register_command('STATIC_MESH', self.cmd_STATIC_MESH, desc='Mesh per Stillstands-Messung in Abkuehlfenstern mit Referenzpunkt')
++        self.gcode.register_command('STATIC_MESH_AVG', self.cmd_STATIC_MESH_AVG, desc='Mesh-Profile mitteln: PROFILES=a,b PROFILE=ziel ADD=<mm> REMOVE=1')
++        self.gcode.register_command('STATIC_BED_HOLD', self.cmd_STATIC_BED_HOLD, desc='Bettheizung auf konstante Leistung einfrieren (S=1) / Regelung wiederherstellen (S=0)')
+         self.gcode.register_command('TRIG_TEST', self.cmd_TRIG_TEST, desc=self.cmd_TRIG_TEST_help)    
+         self.gcode.register_command('CHECK_BED_MESH', self.cmd_CHECK_BED_MESH, desc=self.cmd_CHECK_BED_MESH_help)
+         self.gcode.register_command('PRTOUCH_READY', self.cmd_PRTOUCH_READY, desc=self.cmd_PRTOUCH_READY_help)     
+@@ -871,8 +919,754 @@
+             self.start_step_prtouch_cmd.send([self.step_oid, run_dir, self.tri_send_ms, step_cnt, step_us, acc_ctl, self.low_spd_nul, self.send_step_duty, 0])
+         pass
+ 
++    # ===================== Statische Kontaktbestimmung =====================
++    def _static_pre_window(self):
++        # Wie beim Mesh-Punkt: auf Soll+0,5 heizen, beim Erreichen von Soll aus, mind. static_heater_off_ms
++        # warten und bis Soll abkuehlen. Gibt das Soll zurueck (zum Wiederherstellen) oder None.
++        h = self.heater_bed
++        if h is None or h.target_temp <= 0:
++            return None
++        T0 = h.target_temp
++        tmo = self.static_win_timeout
++        self.pheaters.set_temperature(h, T0 + 0.5, False)
++        t0 = time.time()
++        while h.smoothed_temp < T0 and time.time() - t0 < tmo:
++            self.delay_s(0.1)
++        self.pheaters.set_temperature(h, 0., False)
++        t_off = time.time()
++        while time.time() - t_off < tmo:
++            if time.time() - t_off >= self.static_heater_off_ms / 1000. and h.smoothed_temp <= T0:
++                break
++            self.delay_s(0.1)
++        self.print_msg('STATIC_WINDOW', 'vor Antastung: aus->mess %.1fs, T=%.2f' % (time.time() - t_off, h.smoothed_temp), True)
++        return T0
++
++    def _static_goto(self, z, spd):
++        # Exakte Z-Bewegung ueber den Toolhead (ohne G-Code-Transformation/Mesh), wartet auf Abschluss
++        pos = self.toolhead.get_position()
++        pos[2] = z
++        self.toolhead.move(pos, spd)
++        self.toolhead.wait_moves()
++
++    def _static_move_steps(self, run_dir, step_cnt, spd):
++        # Faehrt exakt step_cnt prtouch-Schritte (mm_per_step) ohne Kraft-Trigger.
++        if step_cnt <= 0:
++            return
++        step_us = max(50, int((self.mm_per_step / spd) * 1000 * 1000))
++        acc = max(1, min(int(self.acc_ctl_mm / self.mm_per_step), step_cnt))
++        self.step_res = []
++        self.start_step_prtouch_cmd.send([self.step_oid, run_dir, self.tri_send_ms, step_cnt, step_us, acc, self.low_spd_nul, self.send_step_duty, 0])
++        self.delay_s(step_cnt * step_us / 1000000. * 1.5 + 0.05)
++        self.start_step_prtouch_cmd.send([self.step_oid, run_dir, 0, 0, 0, 0, self.low_spd_nul, self.send_step_duty, 0])
++        self.step_res = []
++
++    def _static_force(self, cnt):
++        params = self.deal_avgs_prtouch_cmd.send([self.pres_oid, cnt])
++        return float(sum([params['ch%d' % i] for i in range(self.pres_cnt)]))
++
++    def _static_linfit(self, pts):
++        n = float(len(pts))
++        sx = sum([p[0] for p in pts]); sy = sum([p[1] for p in pts])
++        sxx = sum([p[0] * p[0] for p in pts]); sxy = sum([p[0] * p[1] for p in pts])
++        den = n * sxx - sx * sx
++        if den == 0:
++            return None
++        b = (n * sxy - sx * sy) / den
++        a = (sy - b * sx) / n
++        return a, b
++
++    def _static_ema_ready(self):
++        reactor = self.printer.get_reactor()
++        reactor.register_timer(self._static_ema_tick, reactor.NOW)
++
++    def _static_ema_tick(self, eventtime):
++        try:
++            h = self.heater_bed
++            if h is None or h.target_temp <= 0 or abs(h.smoothed_temp - h.target_temp) > 1.0:
++                self._static_pwm_ema = None
++            elif self._bed_hold_old_ctl is None:
++                v = h.last_pwm_value
++                if self._static_pwm_ema is None:
++                    self._static_pwm_ema = v
++                else:
++                    self._static_pwm_ema += (v - self._static_pwm_ema) * (0.5 / self.static_pwm_tau_s)
++        except Exception:
++            pass
++        return eventtime + 0.5
++
++    def _bed_hold_start(self, force_duty=None):
++        h = self.heater_bed
++        if h is None or self._bed_hold_old_ctl is not None or h.target_temp <= 0:
++            return None
++        ctl = h.control
++        duty = self._static_pwm_ema
++        if duty is None:
++            duty = h.last_pwm_value
++        if force_duty is not None:
++            duty = force_duty
++        duty = max(0., min(h.get_max_power(), duty))
++        _tgt = h.target_temp
++        self._bed_hold_old_ctl = h.set_control(_StaticConstHeaterCtl(h, duty))
++        h.alter_target(_tgt)  # set_control() setzt target auf 0 -> wiederherstellen
++        self._bed_hold_target = _tgt
++        self.print_msg('STATIC_BED_HOLD', 'start duty=%.4f temp=%.2f' % (duty, h.smoothed_temp), True)
++        return duty
++
++    def _bed_hold_end(self):
++        h = self.heater_bed
++        if h is None or self._bed_hold_old_ctl is None:
++            return
++        _tgt = getattr(self, "_bed_hold_target", h.target_temp)
++        h.set_control(self._bed_hold_old_ctl)
++        h.alter_target(_tgt)
++        self._bed_hold_old_ctl = None
++        self.print_msg('STATIC_BED_HOLD', 'end temp=%.2f' % h.smoothed_temp, True)
++
++    def cmd_STATIC_BED_HOLD(self, gcmd):
++        if gcmd.get_int('S', 1):
++            fd = gcmd.get_float('D', None)
++            d = self._bed_hold_start(fd)
++            gcmd.respond_info('STATIC_BED_HOLD duty=%s' % str(d))
++        else:
++            self._bed_hold_end()
++            gcmd.respond_info('STATIC_BED_HOLD aus')
++
++    def _static_window_open(self, T0):
++        # Bett auf T0+win_up, Heizung aus, Mindestwartezeit, dann bis T0+win_meas abkuehlen lassen
++        h = self.heater_bed
++        hi = T0 + self.static_win_up
++        self.pheaters.set_temperature(h, hi + self.static_win_boost, False)
++        t0 = time.time()
++        while h.smoothed_temp < hi - 0.15 and time.time() - t0 < self.static_win_timeout:
++            self.delay_s(0.2)
++        self.pheaters.set_temperature(h, 0., False)
++        t_off = h.smoothed_temp
++        self.delay_s(self.static_heater_off_ms / 1000.)
++        t0 = time.time()
++        while h.smoothed_temp > T0 + self.static_win_meas and time.time() - t0 < self.static_win_timeout:
++            self.delay_s(0.2)
++        return t_off, h.smoothed_temp
++
++    def _static_mesh_point(self, x, y, hover):
++        self.move([x, y, hover], self.rdy_xy_spd)
++        z = self.run_step_prtouch(self.g29_down_min_z, self.probe_min_3err, False, 1, 1, True)
++        return z, time.time()
++
++    cmd_STATIC_MESH_help = 'Mesh per Stillstands-Messung in Abkuehlfenstern mit Referenzpunkt'
++    def cmd_STATIC_MESH(self, gcmd):
++        nx = gcmd.get_int('X', 6, minval=3, maxval=15)
++        ny = gcmd.get_int('Y', nx, minval=3, maxval=15)
++        prof = gcmd.get('PROFILE', 'static')
++        per_win = gcmd.get_int('PER_WINDOW', 6, minval=1, maxval=50)
++        win_low = gcmd.get_float('LOW', 0.5)
++        hover = gcmd.get_float('HOVER', 1.5, minval=0.5, maxval=10.)
++        min_x, min_y = self.bed_mesh.bmc.mesh_min
++        max_x, max_y = self.bed_mesh.bmc.mesh_max
++        min_x = gcmd.get_float('MIN_X', min_x); min_y = gcmd.get_float('MIN_Y', min_y)
++        max_x = gcmd.get_float('MAX_X', max_x); max_y = gcmd.get_float('MAX_Y', max_y)
++        ref_x = gcmd.get_float('REF_X', min_x + (max_x - min_x) / 2.)
++        ref_y = gcmd.get_float('REF_Y', min_y + (max_y - min_y) / 2.)
++        h = self.heater_bed
++        T0 = h.target_temp
++        if T0 <= 0:
++            raise gcmd.error('STATIC_MESH: Bett muss auf Solltemperatur geregelt sein (z.B. M190 S70)')
++        if 'z' not in self.toolhead.get_status(self.printer.get_reactor().monotonic())['homed_axes']:
++            raise gcmd.error('STATIC_MESH: zuerst G28')
++        xs = [min_x + (max_x - min_x) * i / (nx - 1.) for i in range(nx)]
++        ys = [min_y + (max_y - min_y) * j / (ny - 1.) for j in range(ny)]
++        order = []
++        for j in range(ny):
++            row = list(range(nx)) if j % 2 == 0 else list(range(nx - 1, -1, -1))
++            for i in row:
++                order.append((i, j))
++        self.get_mm_per_step()
++        self.enable_steps()
++        old_mesh = self.bed_mesh.get_mesh()
++        self.bed_mesh.set_mesh(None)
++        res = {}
++        idx, win_no = 0, 0
++        self._static_no_window = True
++        t_start = time.time()
++        try:
++            while idx < len(order):
++                win_no += 1
++                t_off, t_meas = self._static_window_open(T0)
++                r1, tr1 = self._static_mesh_point(ref_x, ref_y, hover)
++                batch = []
++                while idx < len(order) and len(batch) < per_win and h.smoothed_temp > T0 - win_low:
++                    i, j = order[idx]
++                    z, t = self._static_mesh_point(xs[i], ys[j], hover)
++                    batch.append((i, j, z, t))
++                    idx += 1
++                r2, tr2 = self._static_mesh_point(ref_x, ref_y, hover)
++                t_end = h.smoothed_temp
++                for (i, j, z, t) in batch:
++                    f = (t - tr1) / (tr2 - tr1) if tr2 > tr1 else 0.
++                    res[(i, j)] = z - (r1 + (r2 - r1) * f)
++                self.print_msg('STATIC_MESH', 'Fenster %d: %d Punkte (%d/%d), T aus=%.2f start=%.2f ende=%.2f, Ref %.4f -> %.4f (Drift %.4f)' %
++                               (win_no, len(batch), idx, len(order), t_off, t_meas, t_end, r1, r2, r2 - r1), True)
++                if not batch:
++                    raise gcmd.error('STATIC_MESH: Fenster ohne Messpunkt (Abkuehlung zu schnell?)')
++        finally:
++            self._static_no_window = False
++            self.pheaters.set_temperature(h, T0, False)
++        matrix = [[res[(i, j)] for i in range(nx)] for j in range(ny)]
++        params = {'min_x': min_x, 'max_x': max_x, 'min_y': min_y, 'max_y': max_y,
++                  'x_count': nx, 'y_count': ny, 'mesh_x_pps': 2, 'mesh_y_pps': 2,
++                  'algo': 'bicubic' if (nx >= 4 and ny >= 4) else 'lagrange', 'tension': 0.2}
++        z_mesh = _bm_mod.ZMesh(params, self.printer)
++        z_mesh.build_mesh(matrix)
++        self.bed_mesh.set_mesh(z_mesh)
++        self.bed_mesh.pmgr.save_profile(prof)
++        flat = [v for r in matrix for v in r]
++        self.print_msg('STATIC_MESH', 'Fertig in %.1f min, %d Fenster, Profil "%s" gespeichert (SAVE_CONFIG/CXSAVE_CONFIG zum Sichern). Spanne %.4f mm' %
++                       ((time.time() - t_start) / 60., win_no, prof, max(flat) - min(flat)), True)
++        for j in range(ny - 1, -1, -1):
++            self.print_msg('STATIC_MESH_ROW', 'y=%.1f: ' % ys[j] + ' '.join(['%+.4f' % v for v in matrix[j]]), True)
++
++    def cmd_PRTOUCH_SET(self, gcmd):
++        spd = gcmd.get_float('SPEED', None, minval=0.1, maxval=10.)
++        st = gcmd.get_int('STATIC', None)
++        for key, attr, conv in (('SETTLE_MS', 'static_settle_ms', int), ('STEP_MM', 'static_step_mm', float),
++                                ('AVG', 'static_avg_cnt', int), ('PRE_MM', 'static_pre_mm', float),
++                                ('NEED_PTS', 'static_need_pts', int), ('COARSE_SPEED', 'static_coarse_speed', float),
++                                ('STATIC_SPEED', 'static_speed', float)):
++            v = gcmd.get(key, None)
++            if v is not None:
++                setattr(self, attr, conv(v))
++        if spd is not None:
++            self.tri_z_down_spd = spd
++            self.tri_z_fine_spd = spd
++        if st is not None:
++            self.static_probe = bool(st)
++        gcmd.respond_info('PRTOUCH_SET: speed=%.2f fine=%.2f static_probe=%s settle_ms=%d step_mm=%.4f avg=%d pre_mm=%.3f need_pts=%d coarse=%.2f static_speed=%.2f' %
++                          (self.tri_z_down_spd, self.tri_z_fine_spd, str(self.static_probe), self.static_settle_ms, self.static_step_mm,
++                           self.static_avg_cnt, self.static_pre_mm, self.static_need_pts, self.static_coarse_speed, self.static_speed))
++
++    def _static_thermal_params(self, gcmd):
++        h = self.heater_bed
++        t_meas = gcmd.get_float('T_MEAS', h.target_temp if h.target_temp > 0 else 0.)
++        p = {'t_meas': t_meas,
++             't_hi': gcmd.get_float('T_HI', t_meas + 0.5),
++             'travel': gcmd.get_float('TRAVEL', 1.0, minval=0.3, maxval=10.),
++             'above': gcmd.get_float('ABOVE', 0.25, minval=0.05, maxval=5.),
++             'min_off': gcmd.get_float('MIN_OFF', self.static_heater_off_ms / 1000., minval=0., maxval=120.),
++             'off_delta': gcmd.get_float('OFF_DELTA', 0., minval=0., maxval=2.),
++             'tol': gcmd.get_float('TOL', 0., minval=0., maxval=1.),
++             'pulse': gcmd.get_int('PULSE', 0),
++             'peak_over': gcmd.get_float('PEAK_OVER', 0.08, minval=0., maxval=1.),
++             'pulse_len': gcmd.get_float('PULSE_LEN', 3.5, minval=0., maxval=20.),
++             'pulse_k': gcmd.get_float('PULSE_K', 2.0, minval=0., maxval=20.),
++             'duty': gcmd.get_float('DUTY', 0., minval=0., maxval=1.)}
++        return p
++
++    def _static_thermal_point(self, x, y, pred, p, label=''):
++        # Ein Messpunkt, immer gleich: auf t_hi heizen + anfahren, bei t_meas (steigend) aus,
++        # mind. min_off warten und bis t_meas abkuehlen, auf pred+above absenken,
++        # grob (static_coarse_speed) + Stillstands-Messung, sofort wieder t_hi, hochfahren.
++        h = self.heater_bed
++        tmo = self.static_win_timeout
++        thermal = p['t_meas'] > 0
++        if thermal and not p.get('pulse'):
++            self.pheaters.set_temperature(h, p['t_hi'], False)
++        self.move([x, y, pred + p['travel']], self.rdy_xy_spd)
++        t_off = time.time(); temp_off = h.smoothed_temp; peak = temp_off
++        if thermal and p.get('pulse') == 4:
++            st = getattr(self, '_p4', None)
++            now = time.time()
++            tc = h.smoothed_temp
++            R0, R1, G, AD = 0.183, 0.122, 0.6, 0.3
++            if st is None or st.get('t') is None or now - st['t'] > 120.:
++                # Neustart der Regelung (erster Punkt / lange Pause): aktuelle Temperatur, kein Restimpuls
++                L = st['L'] if st is not None else 0.036
++                tl, e, pp = tc, 0., 0.
++            else:
++                L = st['L']
++                tl, e, pp = st['T'], now - st['t'], st['p']
++                if st.get('Tp') is not None:
++                    L = max(0.01, min(0.08, L - AD * (tl - st['Tp']) / max(10., st['dt'])))
++            fix = p['min_off'] + 1.
++            plen = (G * (p['t_meas'] - tl) - R1 * pp + L * (e + fix)) / (R0 - L)
++            plen = max(0., min(15., plen))
++            if plen > 0.05:
++                self.pheaters.set_temperature(h, min(105., h.max_temp - 2.), False)
++                self.delay_s(plen)
++            self.pheaters.set_temperature(h, 0., False)
++            t_off = time.time(); temp_off = tc; peak = h.smoothed_temp
++            while time.time() - t_off < p['min_off']:
++                peak = max(peak, h.smoothed_temp)
++                self.delay_s(0.1)
++            dt_pred = e + plen + fix
++            self._p4 = {'L': L, 'p': plen, 'Tp': tl + R0 * plen + R1 * pp - L * dt_pred, 'dt': dt_pred, 'T': None, 't': None}
++            self._p4_info = ' imp=%.2fs L=%.4f' % (plen, L)
++        elif thermal and p.get('pulse') == 3:
++            duty = getattr(self, '_ff_duty', None) or p['duty'] or 0.13
++            now = time.time()
++            last = getattr(self, '_ff_last', None)
++            dt = (now - last) if last else 30.
++            plen = max(0., min(15., duty * dt))
++            tc = h.smoothed_temp
++            if plen > 0.05:
++                self.pheaters.set_temperature(h, min(105., h.max_temp - 2.), False)
++                self.delay_s(plen)
++            self.pheaters.set_temperature(h, 0., False)
++            self._ff_last = time.time()
++            t_off = time.time(); temp_off = tc; peak = h.smoothed_temp
++            while time.time() - t_off < p['min_off']:
++                peak = max(peak, h.smoothed_temp)
++                self.delay_s(0.1)
++        elif thermal and p.get('pulse') == 2:
++            plen = getattr(self, '_pulse_len', None)
++            if plen is None:
++                plen = p['pulse_len']
++            tc = h.smoothed_temp
++            if plen > 0:
++                self.pheaters.set_temperature(h, min(105., h.max_temp - 2.), False)
++                self.delay_s(plen)
++            self.pheaters.set_temperature(h, 0., False)
++            t_off = time.time(); temp_off = tc; peak = h.smoothed_temp
++            while time.time() - t_off < p['min_off']:
++                peak = max(peak, h.smoothed_temp)
++                self.delay_s(0.1)
++            err = p['t_meas'] - h.smoothed_temp
++            self._pulse_len = max(0.5, min(15., plen + p['pulse_k'] * err))
++        elif thermal and p.get('pulse'):
++            lo = p['t_meas'] - max(p['tol'], 0.03)
++            rate = getattr(self, '_pulse_rate', 0.10)
++            for _try in range(5):
++                tc = h.smoothed_temp
++                need = p['t_meas'] + p['peak_over'] - tc
++                dur = 0.
++                if need > 0.02:
++                    dur = max(0.3, min(20., need / max(0.01, rate)))
++                    self.pheaters.set_temperature(h, min(105., h.max_temp - 2.), False)
++                    self.delay_s(dur)
++                self.pheaters.set_temperature(h, 0., False)
++                t_off = time.time(); temp_off = tc; peak = h.smoothed_temp
++                while time.time() - t_off < tmo:
++                    peak = max(peak, h.smoothed_temp)
++                    if time.time() - t_off >= p['min_off'] and h.smoothed_temp <= p['t_meas'] + p['tol'] \
++                            and (h.smoothed_temp < peak - 0.005 or dur == 0.):
++                        break
++                    self.delay_s(0.1)
++                if dur > 0. and peak - tc > 0.02:
++                    rate = 0.6 * rate + 0.4 * ((peak - tc) / dur)
++                    self._pulse_rate = rate
++                if h.smoothed_temp >= lo:
++                    break
++                self.print_msg('STATIC_POINT', 'zu kalt (%.2f) -> Nachimpuls, Rate %.3f C/s' % (h.smoothed_temp, rate), True)
++        elif thermal:
++            lo = p['t_meas'] - max(p['tol'], 0.03)
++            for _try in range(4):
++                self.pheaters.set_temperature(h, p['t_hi'], False)
++                t0 = time.time()
++                while h.smoothed_temp < p['t_meas'] - p['off_delta'] and time.time() - t0 < tmo:
++                    self.delay_s(0.1)
++                self.pheaters.set_temperature(h, 0., False)
++                t_off = time.time(); temp_off = h.smoothed_temp; peak = temp_off
++                while time.time() - t_off < tmo:
++                    peak = max(peak, h.smoothed_temp)
++                    if time.time() - t_off >= p['min_off'] and h.smoothed_temp <= p['t_meas'] + p['tol']:
++                        break
++                    self.delay_s(0.1)
++                if h.smoothed_temp >= lo:
++                    break
++                self.print_msg('STATIC_POINT', 'zu kalt (%.2f < %.2f) -> nachheizen' % (h.smoothed_temp, lo), True)
++        temp_meas = h.smoothed_temp
++        t_meas_time = time.time()
++        self.move([x, y, pred + p['above']], self.rdy_z_spd)
++        old_nw = self._static_no_window
++        self._static_no_window = True
++        try:
++            z = self.run_step_prtouch(self.g29_down_min_z, self.probe_min_3err, False, 1, 1, True)
++        finally:
++            self._static_no_window = old_nw
++            if thermal and not p.get('pulse'):
++                self.pheaters.set_temperature(h, p['t_hi'], False)
++        self.move([x, y, z + p['travel']], self.rdy_z_spd)
++        self.print_msg('STATIC_POINT', '%s (%.0f,%.0f): z=%.4f  T aus=%.2f peak=%.2f mess=%.2f, aus->mess %.1fs' %
++                       (label, x, y, z, temp_off, peak, temp_meas, time.time() - t_off), True)
++        self._static_last_T = temp_meas
++        if thermal and p.get('pulse') == 4 and getattr(self, '_p4', None) is not None:
++            self._p4['T'] = temp_meas
++            self._p4['t'] = t_meas_time
++            self.print_msg('STATIC_PULSE', '%s:%s Tmess=%.2f Tvorhersage=%.2f' % (label, self._p4_info, temp_meas, self._p4['Tp']), True)
++        return z
++
++    def _static_point_retry(self, x, y, pred, p, label, tries):
++        cands = []
++        z = None
++        for k in range(tries):
++            z = self._static_thermal_point(x, y, pred, p, label if k == 0 else label + ' WDH')
++            if getattr(self, '_static_last_ok', True):
++                return z
++            c = getattr(self, '_static_last_cand', None)
++            if c is None:
++                continue
++            for c2 in cands:
++                if abs(c - c2) <= self.static_agree_tol:
++                    zm = 0.5 * (c + c2)
++                    self._static_last_ok = True
++                    self.print_msg('STATIC_POINT', '%s (%.0f,%.0f): Uebereinstimmung %.4f / %.4f -> z=%.4f gueltig' % (label, x, y, c2, c, zm), True)
++                    return zm
++            cands.append(c)
++        if cands:
++            cs = sorted(cands)
++            n = len(cs)
++            z = cs[n // 2] if n % 2 else 0.5 * (cs[n // 2 - 1] + cs[n // 2])
++            self.print_msg('STATIC_POINT', '%s (%.0f,%.0f): keine Uebereinstimmung, Kandidaten %s -> Median %.4f (ungueltig)' % (label, x, y, ' '.join('%.4f' % v for v in cands), z), True)
++        return z
++
++    def cmd_STATIC_HOME(self, gcmd):
++        # Vollstaendiges Homing erzwingen; Z laeuft ueber _HOME_Z -> STATIC_HOME_Z
++        self.gcode.run_script_from_command('M84')
++        self.gcode.run_script_from_command('G28')
++
++    def cmd_STATIC_HOME_Z(self, gcmd):
++        h = self.heater_bed
++        p = self._static_thermal_params(gcmd)
++        coarse_spd = gcmd.get_float('COARSE_SPEED', 1.0, minval=0.1, maxval=5.)
++        min_x, min_y = self.bed_mesh.bmc.mesh_min
++        max_x, max_y = self.bed_mesh.bmc.mesh_max
++        cx = gcmd.get_float('X', min_x + (max_x - min_x) / 2.)
++        cy = gcmd.get_float('Y', min_y + (max_y - min_y) / 2.)
++        # 1) grob nach alter Methode
++        sv = (self.static_probe, self.tri_z_down_spd, self.tri_z_fine_spd)
++        self.static_probe = False
++        self.tri_z_down_spd = coarse_spd
++        self.tri_z_fine_spd = coarse_spd
++        try:
++            self.run_G28_Z(True)
++        finally:
++            self.static_probe, self.tri_z_down_spd, self.tri_z_fine_spd = sv
++        # 2) exakte Messung in der Mitte (bei beheiztem Bett mit Temperaturablauf)
++        self.get_mm_per_step()
++        self.enable_steps()
++        mesh = self.bed_mesh.get_mesh()
++        self.bed_mesh.set_mesh(None)
++        tries = gcmd.get_int('TRIES', 3, minval=1, maxval=5)
++        try:
++            z = self._static_point_retry(cx, cy, 0.0, p, 'HOME', tries)
++        finally:
++            if p['t_meas'] > 0:
++                self.pheaters.set_temperature(h, p['t_meas'], False)
++            self.bed_mesh.set_mesh(mesh)
++        if not getattr(self, '_static_last_ok', True):
++            raise gcmd.error('STATIC_HOME_Z: exakte Messung in der Mitte nach %d Versuchen ungueltig - Homing abgebrochen (kein unsicherer Nullpunkt)' % tries)
++        # 3) Nullpunkt: gemessener Kontakt wird Z=0
++        pos = self.toolhead.get_position()
++        self.toolhead.set_position([pos[0], pos[1], pos[2] - z, pos[3]], homing_axes=[2])
++        self.print_msg('STATIC_HOME', 'Nullpunkt korrigiert um %.4f mm (exakter Kontakt bei grob-Z %.4f), thermisch=%s T=%.1f' %
++                       (-z, z, str(p['t_meas'] > 0), p['t_meas']), True)
++
++    def cmd_STATIC_MESH_AVG(self, gcmd):
++        # Mittelt STATIC_MESH2-Laeufe per Ausgleichsrechnung (static_fit): ungueltige Messungen raus,
++        # Versatz je Lauf, Temperatur auf T_REF (TEMP=auto|on|off). Ohne Rohdaten: einfaches Mittel der Profile.
++        names = [n.strip() for n in gcmd.get('PROFILES').split(',') if n.strip()]
++        prof = gcmd.get('PROFILE')
++        add = gcmd.get_float('ADD', 0.)
++        remove = gcmd.get_int('REMOVE', 1)
++        warn_sd = gcmd.get_float('WARN_SD', 0.02)
++        mode = gcmd.get('TEMP', 'auto').lower()
++        t_ref = gcmd.get_float('T_REF', 70.)
++        if mode not in ('auto', 'on', 'off'):
++            raise gcmd.error('STATIC_MESH_AVG: TEMP=auto|on|off')
++        pm = self.bed_mesh.pmgr
++        profs = pm.get_profiles()
++        if not names:
++            raise gcmd.error('STATIC_MESH_AVG: PROFILES fehlt')
++        store = getattr(self, '_static_runs', {})
++        if all(n in store for n in names):
++            nx, ny = store[names[0]]['nx'], store[names[0]]['ny']
++            params = dict(store[names[0]]['params'])
++            for n in names:
++                if store[n]['nx'] != nx or store[n]['ny'] != ny:
++                    raise gcmd.error('STATIC_MESH_AVG: Raster von "%s" passt nicht' % n)
++            runs = [store[n]['raw'] for n in names]
++            for n, r in zip(names, runs):
++                self.print_msg('STATIC_MESH_AVG', 'Lauf %s: %d von %d Messungen gueltig' % (n, sum(1 for v in r.values() if v[2]), len(r)), True)
++            f, f0, f1 = _sfit.best(runs, nx, ny, mode, t_ref)
++            self.print_msg('STATIC_MESH_AVG', 'ohne Temperatur: Einzelstreuung %.4f mm' % f0['sd'], True)
++            if f1 is not None:
++                self.print_msg('STATIC_MESH_AVG', 'mit Temperatur: Einzelstreuung %.4f mm, c=%.4f mm/C' % (f1['sd'], f1['c']), True)
++            minv = min(min(r) for r in f['nvalid'])
++            self.print_msg('STATIC_MESH_AVG', 'gewaehlt: %s; Versatz je Lauf %s; gueltige Werte pro Punkt min %d; Fehler Mittel ca. %.4f mm' %
++                           ('mit Temperatur' if f is f1 else 'ohne Temperatur', ' '.join('%+.4f' % o for o in f['offs']), minv,
++                            f['sd'] / max(1., float(len(runs))) ** 0.5), True)
++            if f['missing']:
++                self.gcode.respond_info('!! STATIC_MESH_AVG: %d Punkte ohne gueltige Messung (Notbehelf Mittelwert): %s' % (len(f['missing']), str(f['missing'])))
++            if f['sd'] > warn_sd:
++                self.gcode.respond_info('!! STATIC_MESH_AVG: Streuung %.4f mm > %.3f - Messung pruefen!' % (f['sd'], warn_sd))
++            avg = [[v + add for v in row] for row in f['mesh']]
++        else:
++            self.print_msg('STATIC_MESH_AVG', 'keine Rohdaten (nach Neustart?) - einfaches Mittel der Profile', True)
++            mats = []
++            params = None
++            for n in names:
++                if n not in profs:
++                    raise gcmd.error('STATIC_MESH_AVG: Profil "%s" nicht vorhanden' % n)
++                mp = dict(profs[n]['mesh_params'])
++                if params is None:
++                    params = mp
++                mats.append([list(r) for r in profs[n]['points']])
++            ny = len(mats[0]); nx = len(mats[0][0])
++            avg = [[sum(m[j][i] for m in mats) / len(mats) + add for i in range(nx)] for j in range(ny)]
++        z_mesh = _bm_mod.ZMesh(params, self.printer)
++        z_mesh.build_mesh(avg)
++        self.bed_mesh.set_mesh(z_mesh)
++        pm.save_profile(prof)
++        if remove:
++            for n in names:
++                if n != prof:
++                    pm.remove_profile(n)
++                    store.pop(n, None)
++        flat = [v for r in avg for v in r]
++        self.print_msg('STATIC_MESH_AVG', 'Profil "%s" aus %s + %.4f, Spanne %.4f mm, aktiv' % (prof, ','.join(names), add, max(flat) - min(flat)), True)
++
++    def cmd_STATIC_MESH2(self, gcmd):
++        nx = gcmd.get_int('X', 6, minval=3, maxval=15)
++        ny = gcmd.get_int('Y', nx, minval=3, maxval=15)
++        prof = gcmd.get('PROFILE', 'static')
++        h = self.heater_bed
++        p = self._static_thermal_params(gcmd)
++        min_x, min_y = self.bed_mesh.bmc.mesh_min
++        max_x, max_y = self.bed_mesh.bmc.mesh_max
++        min_x = gcmd.get_float('MIN_X', min_x); min_y = gcmd.get_float('MIN_Y', min_y)
++        max_x = gcmd.get_float('MAX_X', max_x); max_y = gcmd.get_float('MAX_Y', max_y)
++        if 'z' not in self.toolhead.get_status(self.printer.get_reactor().monotonic())['homed_axes']:
++            raise gcmd.error('STATIC_MESH2: zuerst STATIC_HOME')
++        xs = [min_x + (max_x - min_x) * i / (nx - 1.) for i in range(nx)]
++        ys = [min_y + (max_y - min_y) * j / (ny - 1.) for j in range(ny)]
++        order = []
++        for j in range(ny):
++            row = list(range(nx)) if j % 2 == 0 else list(range(nx - 1, -1, -1))
++            for i in row:
++                order.append((i, j))
++        self.get_mm_per_step()
++        self.enable_steps()
++        self.bed_mesh.set_mesh(None)
++        res = {}
++        tpt = {}
++        refs = []
++        self._ff_last = None
++        self._ff_duty = p['duty'] if p['duty'] > 0 else self._static_pwm_ema
++        self.print_msg('STATIC_MESH2', 'Duty fuer Impulse: %s (gleitendes PID-Mittel %s)' % (str(self._ff_duty), str(self._static_pwm_ema)), True)
++        pred = 0.0
++        add = gcmd.get_float('ADD', 0.)
++        ref_every = gcmd.get_int('REF_EVERY', 6, minval=0)
++        tries = gcmd.get_int('TRIES', 3, minval=1, maxval=5)
++        rawd = {}
++        ref_x = gcmd.get_float('REF_X', min_x + (max_x - min_x) / 2.)
++        ref_y = gcmd.get_float('REF_Y', min_y + (max_y - min_y) / 2.)
++        t_start = time.time()
++        try:
++            cur = self.toolhead.get_position()
++            if cur[2] < pred + p['travel']:
++                self.move(cur[:2] + [pred + p['travel']], self.rdy_z_spd)
++            if ref_every > 0:
++                rz = self._static_thermal_point(ref_x, ref_y, 0.0, p, 'REF')
++                if not getattr(self, '_static_last_ok', True):
++                    rz = self._static_thermal_point(ref_x, ref_y, 0.0, p, 'REF-WDH')
++                if getattr(self, '_static_last_ok', True):
++                    refs.append((time.time(), rz))
++            for n, (i, j) in enumerate(order):
++                z = self._static_point_retry(xs[i], ys[j], pred, p, 'Punkt %d/%d' % (n + 1, len(order)), tries)
++                res[(i, j)] = z
++                tpt[(i, j)] = time.time()
++                rawd[(i, j)] = (z, float(getattr(self, '_static_last_T', 0.)), bool(getattr(self, '_static_last_ok', True)))
++                if not rawd[(i, j)][2]:
++                    self.print_msg('STATIC_MESH2', 'Punkt (%.0f,%.0f) nach %d Versuchen ungueltig - wird beim Mitteln ausgelassen' % (xs[i], ys[j], tries), True)
++                pred = z
++                if ref_every > 0 and ((n + 1) % ref_every == 0 or n + 1 == len(order)):
++                    rz = self._static_thermal_point(ref_x, ref_y, 0.0, p, 'REF')
++                    if not getattr(self, '_static_last_ok', True):
++                        rz = self._static_thermal_point(ref_x, ref_y, 0.0, p, 'REF-WDH')
++                    if getattr(self, '_static_last_ok', True):
++                        refs.append((time.time(), rz))
++            if len(refs) >= 2:
++                r0 = refs[0][1]
++                for key in res:
++                    t = tpt[key]
++                    rz = refs[-1][1]
++                    for a, b in zip(refs[:-1], refs[1:]):
++                        if a[0] <= t <= b[0]:
++                            rz = a[1] + (b[1] - a[1]) * (t - a[0]) / max(1e-6, b[0] - a[0])
++                            break
++                    res[key] = res[key] - (rz - r0)
++                self.print_msg('STATIC_MESH2', 'Referenz-Drift: ' + ' '.join(['%+.4f' % (r[1] - r0) for r in refs]), True)
++        finally:
++            if p['t_meas'] > 0:
++                self.pheaters.set_temperature(h, p['t_meas'], False)
++        matrix = [[res[(i, j)] + add for i in range(nx)] for j in range(ny)]
++        params = {'min_x': min_x, 'max_x': max_x, 'min_y': min_y, 'max_y': max_y,
++                  'x_count': nx, 'y_count': ny, 'mesh_x_pps': 2, 'mesh_y_pps': 2,
++                  'algo': 'bicubic' if (nx >= 4 and ny >= 4) else 'lagrange', 'tension': 0.2}
++        z_mesh = _bm_mod.ZMesh(params, self.printer)
++        z_mesh.build_mesh(matrix)
++        self.bed_mesh.set_mesh(z_mesh)
++        self.bed_mesh.pmgr.save_profile(prof)
++        if not hasattr(self, '_static_runs'):
++            self._static_runs = {}
++        self._static_runs[prof] = {'nx': nx, 'ny': ny, 'params': dict(params), 'raw': dict(rawd)}
++        self.print_msg('STATIC_MESH2', 'Ungueltige Punkte in diesem Lauf: %d von %d' % (sum(1 for v in rawd.values() if not v[2]), len(rawd)), True)
++        flat = [v for r in matrix for v in r]
++        self.print_msg('STATIC_MESH2', 'Zeit pro Punkt %.1f s (ADD=%.4f, T_HI=%.2f OFF_DELTA=%.2f MIN_OFF=%.1f TOL=%.2f)' %
++                       ((time.time() - t_start) / max(1, len(order)), add, p['t_hi'], p['off_delta'], p['min_off'], p['tol']), True)
++        self.print_msg('STATIC_MESH2', 'Fertig in %.1f min, Profil "%s" (nicht in printer.cfg gesichert). Spanne %.4f mm' %
++                       ((time.time() - t_start) / 60., prof, max(flat) - min(flat)), True)
++        for j in range(ny - 1, -1, -1):
++            self.print_msg('STATIC_MESH2_ROW', 'y=%.1f: ' % ys[j] + ' '.join(['%+.4f' % v for v in matrix[j]]), True)
++
++    def static_refine(self, start_z, approx_z):
++        # static_refine v2: Bett in kleinen Schritten gegen die Duese, nach jedem Schritt Kraft im
++        # Stillstand mitteln. Grundlinie (inkl. linearer Drift) per Geradenfit, Kontakt = mehrere
++        # Punkte in Folge deutlich von der Grundlinie in Kontaktrichtung. Kontaktpunkt = Schnitt
++        # Grundlinie / Kontaktgerade. Kehrt immer exakt nach start_z zurueck.
++        mmps = self.mm_per_step
++        k = max(1, int(round(self.static_step_mm / mmps)))
++        pre_mm = getattr(self, '_static_pre_cur', None) or self.static_pre_mm
++        approach = int((start_z - approx_z - pre_mm) / mmps)
++        if approach < 0:
++            approach = 0
++        max_steps = int((pre_mm + self.static_post_mm) / mmps)
++        wait_s = self.static_settle_ms / 1000. + self.static_avg_cnt * self.tri_acq_ms / 1000.
++        csign = -1.0  # Kontakt -> Kraftsumme wird negativer (gemessen)
++        self.start_pres_prtouch_cmd.send([self.pres_oid, 0, 0, 0, 0, 0, 0, 0, 0])
++        moved = 0
++        pts = []
++        _bed_saved = None
++        _bed_held = False
++        if self.static_bed_hold and not self._static_no_window and self.heater_bed is not None and self.heater_bed.target_temp > 0:
++            _bed_held = self._bed_hold_start() is not None
++            self.delay_s(self.static_bed_hold_ms / 1000.)
++        elif self.static_heater_off and not self._static_no_window and self.heater_bed is not None and self.heater_bed.target_temp > 0:
++            _bed_saved = self.heater_bed.target_temp
++            if self.static_win_up > 0:
++                _hi = _bed_saved + self.static_win_up
++                self.pheaters.set_temperature(self.heater_bed, _hi + self.static_win_boost, False)
++                _t0 = time.time()
++                while self.heater_bed.smoothed_temp < _hi - 0.15 and time.time() - _t0 < self.static_win_timeout:
++                    self.delay_s(0.2)
++            self.pheaters.set_temperature(self.heater_bed, 0., False)
++            self.print_msg('STATIC_WINDOW', 'Heizung aus bei %.2f C (Soll %.1f), warte %d ms' % (self.heater_bed.smoothed_temp, _bed_saved, self.static_heater_off_ms), True)
++            self.delay_s(self.static_heater_off_ms / 1000.)
++            _t0 = time.time()
++            while self.heater_bed.smoothed_temp > _bed_saved + self.static_win_meas and time.time() - _t0 < self.static_win_timeout:
++                self.delay_s(0.2)
++            self.print_msg('STATIC_WINDOW', 'Messstart bei %.2f C' % self.heater_bed.smoothed_temp, True)
++        result = approx_z
++        self._static_last_ok = False
++        self._static_last_cand = None
++        first_c, consec, sig, thr, why = None, 0, 0., 0., ''
++        early = False
++        acc_idx, base_final = [], []
++        try:
++            self._static_goto(start_z - approach * mmps, self.static_speed)
++            moved += approach
++            self.delay_s(0.3)
++            while True:
++                self.delay_s(wait_s)
++                tot = self._static_force(self.static_avg_cnt)
++                z = start_z - moved * mmps
++                pts.append([z, tot])
++                n = len(pts)
++                if first_c is None:
++                    if len(acc_idx) < 6:
++                        acc_idx.append(n - 1)
++                        if n == 6 and (pts[5][1] - pts[0][1]) * csign > 2. * self.static_contact_cnt:
++                            early = True
++                            why = 'zu_frueher_kontakt'
++                            break
++                    else:
++                        bidx = acc_idx[-8:]
++                        bpts = [pts[i] for i in bidx]
++                        fb = self._static_linfit(bpts)
++                        if fb is not None:
++                            res = [(p[1] - (fb[0] + fb[1] * p[0])) for p in bpts]
++                            sig = max(300., math.sqrt(sum([r * r for r in res]) / max(1, len(res) - 2)))
++                            thr = max(float(self.static_contact_cnt), 6. * sig)
++                            r_now = (tot - (fb[0] + fb[1] * z)) * csign
++                            if r_now > thr:
++                                consec += 1
++                            else:
++                                consec = 0
++                                if abs(r_now) < max(2. * sig, 0.5 * self.static_contact_cnt):
++                                    acc_idx.append(n - 1)
++                            if consec >= 3:
++                                first_c = n - 3
++                                base_final = bidx
++                if first_c is not None:
++                    if n - first_c >= self.static_need_pts:
++                        why = 'ok'
++                        break
++                _ref_force = pts[0][1]
++                if len(acc_idx) >= 3:
++                    _fbl = self._static_linfit([pts[i] for i in acc_idx[-8:]])
++                    if _fbl is not None:
++                        _ref_force = _fbl[0] + _fbl[1] * z
++                if math.fabs(tot - _ref_force) > self.static_force_limit:
++                    why = 'kraftlimit'
++                    break
++                if moved - approach >= max_steps:
++                    why = 'weg_ende'
++                    break
++                self._static_goto(start_z - (moved + k) * mmps, self.static_speed)
++                moved += k
++        finally:
++            self._static_goto(start_z, self.static_speed * 2)
++            if _bed_saved is not None:
++                self.pheaters.set_temperature(self.heater_bed, _bed_saved, False)
++            if _bed_held:
++                self._bed_hold_end()
++        try:
++            if first_c is None:
++                raise ValueError('kein Kontakt erkannt (%s, sig=%.0f thr=%.0f)' % (why, sig, thr))
++            base_pts = [pts[i] for i in base_final] if base_final else pts[max(0, first_c - 8):first_c]
++            cont_pts = pts[first_c:]
++            if len(base_pts) < 5 or len(cont_pts) < 3:
++                raise ValueError('zu wenige Punkte base=%d cont=%d' % (len(base_pts), len(cont_pts)))
++            fb = self._static_linfit(base_pts)
++            fc = self._static_linfit(cont_pts)
++            if fb is None or fc is None or (fc[1] - fb[1]) == 0:
++                raise ValueError('Fit fehlgeschlagen')
++            zc = (fb[0] - fc[0]) / (fc[1] - fb[1])
++            z_lo = pts[min(len(pts) - 1, first_c + 1)][0]
++            z_hi = pts[max(0, first_c - 4)][0]
++            if not (z_lo - 0.002 <= zc <= z_hi + 0.002):
++                raise ValueError('Schnittpunkt ausserhalb [%.4f..%.4f]: %.4f' % (z_lo, z_hi, zc))
++            if math.fabs(zc - approx_z) > self.static_max_dev:
++                raise ValueError('Abweichung zu gross: zc=%.4f approx=%.4f' % (zc, approx_z))
++            self._static_last_cand = zc
++            if fc[1] / 1000. < self.static_min_slope:
++                raise ValueError('Kontaktsteigung %.0f/um zu flach oder positiv (Grenze -%.0f/um, drift=%.0f/um, Kandidat zc=%.4f)' % (-fc[1] / 1000., self.static_min_slope, fb[1] / 1000., zc))
++            result = zc
++            self._static_last_ok = True
++            self.print_msg('STATIC_PROBE', 'approx=%.4f static=%.4f diff=%.4f pts=%d contact_from=%d sig=%.0f thr=%.0f drift=%.0f/um slope=%.0f/um' %
++                           (approx_z, zc, zc - approx_z, len(pts), first_c, sig, thr, fb[1] / 1000., -fc[1] / 1000.), True)
++        except Exception as e:
++            self.print_msg('STATIC_PROBE', 'Fallback auf approx=%.4f (%s)' % (approx_z, str(e)), True)
++        self.print_msg('STATIC_PTS', ' '.join(['%.4f:%d' % (p[0], int(p[1])) for p in pts]), True)
++        if early and getattr(self, '_static_pre_cur', None) is None:
++            self.print_msg('STATIC_PROBE', 'Kontakt zu frueh -> Wiederholung mit Vorlauf %.3f mm' % (2. * pre_mm), True)
++            self._static_pre_cur = 2. * pre_mm
++            try:
++                return self.static_refine(start_z, approx_z)
++            finally:
++                self._static_pre_cur = None
++        return result
++
+     def run_step_prtouch(self, down_min_z, probe_min_3err, rt_last=False, pro_cnt=3, crt_cnt=3, fast_probe=False, tri_min_hold=None, tri_max_hold=None):
+         fast_probe=False
++        _static_saved_spd = None
++        _win_T0 = None
++        if self.static_probe and self.static_heater_off and not self._static_no_window:
++            _win_T0 = self._static_pre_window()
++            if _win_T0 is not None:
++                self._static_no_window = True
++        if self.static_probe:
++            pro_cnt, crt_cnt = 1, 1
++            _static_saved_spd = self.tri_z_down_spd
++            self.tri_z_down_spd = self.static_coarse_speed
+         if not tri_min_hold or not tri_max_hold:
+             tri_min_hold = self.tri_min_hold
+             tri_max_hold = self.tri_max_hold
+@@ -931,7 +1725,17 @@
+                 break
+         res_z.sort()
+         self.print_ary('RES_Z', res_z, len(res_z))
+-        return res_z[int((len(res_z) - 1) / 2)] if len(res_z) != 2 else (res_z[0] + res_z[1]) / 2
++        res = res_z[int((len(res_z) - 1) / 2)] if len(res_z) != 2 else (res_z[0] + res_z[1]) / 2
++        if _static_saved_spd is not None:
++            self.tri_z_down_spd = _static_saved_spd
++        if self.static_probe:
++            try:
++                res = self.static_refine(now_pos[2], res)
++            finally:
++                if _win_T0 is not None:
++                    self._static_no_window = False
++                    self.pheaters.set_temperature(self.heater_bed, _win_T0, False)
++        return res
+ 
+     def run_gap_prtouch(self, zero_pos=0, valid_ch=0):
+         now_pos = self.toolhead.get_position()
+@@ -1515,7 +2319,7 @@
+         if not accurate:
+             return    
+         # 3. Normal probe z    
+-        self.tri_z_down_spd = old_tri_z_spd
++        self.tri_z_down_spd = self.tri_z_fine_spd
+         self.best_above_z = old_best_above_z
+         
+         for i in range(3):
+@@ -1758,7 +2562,7 @@
+ 
+     cmd_COARSE_HOME_Z_help = "Coarse home z"  
+     def cmd_COARSE_HOME_Z(self, gcmd):
+-        self.run_G28_Z(False)
++        self.run_G28_Z(True)
+         pass
+ 
+     cmd_SAFE_DOWN_Z_help = "Safe down z before G28"

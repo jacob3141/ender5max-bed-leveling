@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="960" height="430" fill="#ffffff"/>
+  <text x="480" y="30" text-anchor="middle" font-size="20" font-weight="bold" fill="#222">Signal chain of the load-cell probe (prtouch_v2)</text>
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker>
+  </defs>
+
+  <!-- load cells -->
+  <g>
+    <rect x="20" y="70" width="150" height="190" rx="6" fill="#fff3e6" stroke="#8a4b16"/>
+    <text x="95" y="92" text-anchor="middle" font-weight="bold">4 load cells</text>
+    <text x="95" y="114" text-anchor="middle" font-size="12">strain gauge bridges</text>
+    <text x="95" y="132" text-anchor="middle" font-size="12">CH0 rear-right</text>
+    <text x="95" y="148" text-anchor="middle" font-size="12">CH1 front-right</text>
+    <text x="95" y="164" text-anchor="middle" font-size="12">CH2 front-left</text>
+    <text x="95" y="180" text-anchor="middle" font-size="12">CH3 rear-left</text>
+    <text x="95" y="210" text-anchor="middle" font-size="12" fill="#c1121f">sensitive to temperature</text>
+    <text x="95" y="226" text-anchor="middle" font-size="12" fill="#c1121f">(bed heater right above)</text>
+  </g>
+  <line x1="170" y1="165" x2="215" y2="165" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- HX711 -->
+  <rect x="220" y="70" width="150" height="190" rx="6" fill="#eef6ff" stroke="#3a5a8c"/>
+  <text x="295" y="92" text-anchor="middle" font-weight="bold">4 × HX711</text>
+  <text x="295" y="114" text-anchor="middle" font-size="12">24-bit ADC per cell</text>
+  <text x="295" y="132" text-anchor="middle" font-size="12">≈ 80 samples/s</text>
+  <text x="295" y="148" text-anchor="middle" font-size="12">→ one value every 12 ms</text>
+  <text x="295" y="180" text-anchor="middle" font-size="12">raw counts, no unit</text>
+  <text x="295" y="196" text-anchor="middle" font-size="12">(≈ grams × gain)</text>
+  <line x1="370" y1="165" x2="415" y2="165" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- leveling MCU -->
+  <rect x="420" y="70" width="170" height="190" rx="6" fill="#eefbea" stroke="#2d6a4f"/>
+  <text x="505" y="92" text-anchor="middle" font-weight="bold">leveling_mcu</text>
+  <text x="505" y="110" text-anchor="middle" font-size="12">GD32E230</text>
+  <text x="505" y="136" text-anchor="middle" font-size="12">high-pass + low-pass</text>
+  <text x="505" y="152" text-anchor="middle" font-size="12">threshold trigger</text>
+  <text x="505" y="168" text-anchor="middle" font-size="12">(tri_min_hold / max_hold)</text>
+  <text x="505" y="194" text-anchor="middle" font-size="12">ring buffer of samples</text>
+  <text x="505" y="210" text-anchor="middle" font-size="12">+ averaging (DEAL_AVGS)</text>
+
+  <!-- sync line to main mcu -->
+  <line x1="590" y1="120" x2="680" y2="120" stroke="#c1121f" stroke-width="2" marker-end="url(#a)"/>
+  <text x="635" y="112" text-anchor="middle" font-size="11" fill="#c1121f">trigger / sync pin</text>
+
+  <rect x="685" y="70" width="255" height="110" rx="6" fill="#f6f0ff" stroke="#5a3e8c"/>
+  <text x="812" y="92" text-anchor="middle" font-weight="bold">main mcu (GD32F303)</text>
+  <text x="812" y="112" text-anchor="middle" font-size="12">steps the Z motors itself</text>
+  <text x="812" y="128" text-anchor="middle" font-size="12">during a probe move,</text>
+  <text x="812" y="144" text-anchor="middle" font-size="12">stops on the trigger pin,</text>
+  <text x="812" y="160" text-anchor="middle" font-size="12">records step count + time</text>
+
+  <!-- host -->
+  <rect x="300" y="310" width="640" height="100" rx="6" fill="#f2f2f2" stroke="#444"/>
+  <text x="620" y="332" text-anchor="middle" font-weight="bold">Klipper host (Linux SoC) – klippy/extras/prtouch_v2.py</text>
+  <text x="620" y="354" text-anchor="middle" font-size="12">receives both buffers (force samples + step positions with time stamps)</text>
+  <text x="620" y="372" text-anchor="middle" font-size="12">stock: finds the "knee" in the force curve → interpolates the Z position at that time</text>
+  <text x="620" y="390" text-anchor="middle" font-size="12">ours: moves in 5 µm steps, averages force at standstill, fits baseline + contact line</text>
+
+  <line x1="505" y1="260" x2="505" y2="305" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="812" y1="180" x2="812" y2="305" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- heater bed -->
+  <rect x="20" y="300" width="250" height="110" rx="6" fill="#fde8e8" stroke="#c1121f"/>
+  <text x="145" y="322" text-anchor="middle" font-weight="bold">bed heater (230 V AC)</text>
+  <text x="145" y="342" text-anchor="middle" font-size="12">switched by an SSR</text>
+  <text x="145" y="358" text-anchor="middle" font-size="12">(zero-cross, PWM 0.3 s)</text>
+  <text x="145" y="378" text-anchor="middle" font-size="12" fill="#c1121f">every switching pulse heats the</text>
+  <text x="145" y="394" text-anchor="middle" font-size="12" fill="#c1121f">load cells → force signal drifts</text>
+  <line x1="95" y1="300" x2="95" y2="262" stroke="#c1121f" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/>
+</svg>

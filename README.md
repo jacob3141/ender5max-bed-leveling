@@ -1,0 +1,53 @@
+# Ender 5 Max – precise hot bed leveling
+
+A rework of the load-cell bed leveling ("PRTouch", `prtouch_v2`) of the **Creality Ender 5 Max**
+running Creality OS / Klipper. Goal: home, print, and get a perfect first layer **every time**
+without touching the Z offset.
+
+| | Stock | This project |
+|---|---|---|
+| Contact detection | while moving, 12 ms samples, filtered knee | at standstill, 5 µm steps, averaged force, line-fit intersection |
+| Heater during probing | on | off, measured at a controlled 70 °C |
+| Single hot measurement | ±0.03 mm, outliers +0.07 mm | ±0.002–0.006 mm |
+| Homing | coarse tap, skipped if Z already homed | exact hot measurement on every `G28` |
+| Mesh | quick, noisy, at an uncontrolled temperature | 9 × 9, 2 runs, quality checks, least-squares fit (≈ ±0.005 mm) |
+| Bed tilt (2 Z motors on 1 driver) | undetected | squared mechanically before every calibration |
+
+![dynamic vs static probing](docs/img/dynamic_vs_static.svg)
+
+## Documentation
+
+1. [What is wrong with the stock bed leveling](docs/01-the-problem.md)
+2. [The sensors: load cells, HX711, heater interference](docs/02-sensors.md)
+3. [How the stock firmware is built](docs/03-stock-firmware.md)
+4. [Our solution in detail](docs/04-our-solution.md)
+5. [Installation and use](docs/05-install.md)
+
+## Repository layout
+
+```
+klippy/extras/prtouch_v2.py      probe module (Creality's source + our static probe, commands)
+klippy/extras/static_fit.py      least-squares averaging of mesh runs
+config/static_homing.cfg         G28 → static hot Z homing
+config/static_mesh.cfg           BED_ALIGN + BED_MESH_CALIBRATE override
+config/print_start.cfg           example PRINT_START (soak, home hot, load mesh, Z offset)
+config/printer.cfg.snippet       lines to merge into printer.cfg
+patches/prtouch_v2.diff          our changes against the base module
+reference/prtouch_v2.stock.py    the base module (Creality, PR_VERSION 307)
+docs/                            documentation and diagrams
+```
+
+## Status
+
+* Developed and tested on one Ender 5 Max, Creality OS `V1.2.0.24`, with a glass plate and
+  later a resin build plate.
+* Use at your own risk. Stay at the printer during the first runs.
+* Console messages and code comments are in German for now.
+
+## License
+
+`prtouch_v2.py` is © Creality and distributed under the GNU GPLv3 (see the header of the
+file). Our changes and all other files in this repository are also licensed under the
+**GNU GPLv3** – see [LICENSE](LICENSE). Klipper is © Kevin O'Connor and contributors, GPLv3.
+
+This project is not affiliated with or endorsed by Creality.

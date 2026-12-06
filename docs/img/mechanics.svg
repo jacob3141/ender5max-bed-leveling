@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <rect width="900" height="520" fill="#ffffff"/>
+  <text x="450" y="30" text-anchor="middle" font-size="20" font-weight="bold" fill="#222">Ender 5 Max – Z mechanics and load cells (front view, simplified)</text>
+
+  <!-- frame -->
+  <rect x="60" y="60" width="780" height="420" fill="none" stroke="#999" stroke-width="3"/>
+  <!-- gantry / nozzle -->
+  <rect x="380" y="70" width="140" height="40" rx="4" fill="#e8e8e8" stroke="#555"/>
+  <text x="450" y="95" text-anchor="middle" fill="#333">toolhead (XY only)</text>
+  <polygon points="440,110 460,110 450,128" fill="#555"/>
+  <text x="470" y="128" fill="#333" font-size="12">nozzle (fixed in Z)</text>
+
+  <!-- bed -->
+  <rect x="150" y="150" width="600" height="18" fill="#c8d8f0" stroke="#3a5a8c"/>
+  <text x="450" y="164" text-anchor="middle" font-size="12" fill="#1d3557">build plate (glass / resin plate) on aluminium heater bed</text>
+  <!-- springs -->
+  <g stroke="#b5651d" stroke-width="2" fill="none">
+    <polyline points="230,168 222,174 238,180 222,186 238,192 230,198"/>
+    <polyline points="670,168 662,174 678,180 662,186 678,192 670,198"/>
+  </g>
+  <text x="245" y="190" font-size="12" fill="#b5651d">bed springs (≈3 cm inside)</text>
+  <!-- carrier -->
+  <rect x="150" y="198" width="600" height="14" fill="#ddd" stroke="#666"/>
+  <text x="450" y="230" text-anchor="middle" font-size="12" fill="#444">bed carrier</text>
+  <!-- load cells -->
+  <g>
+    <rect x="160" y="212" width="40" height="14" fill="#f4a261" stroke="#8a4b16"/>
+    <rect x="700" y="212" width="40" height="14" fill="#f4a261" stroke="#8a4b16"/>
+  </g>
+  <text x="180" y="245" text-anchor="middle" font-size="12" fill="#8a4b16">load cell</text>
+  <text x="720" y="245" text-anchor="middle" font-size="12" fill="#8a4b16">load cell</text>
+  <text x="450" y="262" text-anchor="middle" font-size="12" fill="#8a4b16">4 load cells, one per corner (strain gauges + HX711 each)</text>
+
+  <!-- Z carriage arms and lead screws -->
+  <rect x="100" y="200" width="60" height="20" fill="#bbb" stroke="#555"/>
+  <rect x="740" y="200" width="60" height="20" fill="#bbb" stroke="#555"/>
+  <line x1="120" y1="70" x2="120" y2="440" stroke="#444" stroke-width="6" stroke-dasharray="6 3"/>
+  <line x1="780" y1="70" x2="780" y2="440" stroke="#444" stroke-width="6" stroke-dasharray="6 3"/>
+  <text x="120" y="60" text-anchor="middle" font-size="12">lead screw L</text>
+  <text x="780" y="60" text-anchor="middle" font-size="12">lead screw R</text>
+
+  <!-- motors -->
+  <rect x="95" y="440" width="50" height="34" fill="#666"/>
+  <rect x="755" y="440" width="50" height="34" fill="#666"/>
+  <text x="120" y="462" text-anchor="middle" fill="#fff" font-size="12">Z-L</text>
+  <text x="780" y="462" text-anchor="middle" fill="#fff" font-size="12">Z-R</text>
+
+  <!-- driver -->
+  <rect x="380" y="430" width="140" height="44" rx="4" fill="#ffe9a8" stroke="#a07800"/>
+  <text x="450" y="450" text-anchor="middle" font-weight="bold">ONE TMC2209</text>
+  <text x="450" y="466" text-anchor="middle" font-size="12">stepper_z</text>
+  <line x1="380" y1="452" x2="145" y2="457" stroke="#a07800" stroke-width="2"/>
+  <line x1="520" y1="452" x2="755" y2="457" stroke="#a07800" stroke-width="2"/>
+  <text x="260" y="446" font-size="12" fill="#a07800">same step signal</text>
+  <text x="560" y="446" font-size="12" fill="#a07800">same step signal</text>
+
+  <!-- bottom stop -->
+  <rect x="90" y="400" width="720" height="6" fill="#2a9d8f"/>
+  <text x="450" y="420" text-anchor="middle" font-size="12" fill="#2a9d8f">mechanical bottom stop (≈ Z 412) – used by BED_ALIGN to square both sides again</text>
+
+  <!-- annotation: lost steps -->
+  <text x="830" y="300" text-anchor="end" font-size="12" fill="#c1121f">If one side loses steps, nothing notices it:</text>
+  <text x="830" y="316" text-anchor="end" font-size="12" fill="#c1121f">the bed is tilted from then on (measured: ≈1 mm L/R).</text>
+  <text x="830" y="332" text-anchor="end" font-size="12" fill="#c1121f">Bed moves in Z, nozzle only in XY.</text>
+</svg>

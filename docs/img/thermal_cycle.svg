@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 440" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="980" height="440" fill="#ffffff"/>
+  <text x="490" y="28" text-anchor="middle" font-size="20" font-weight="bold" fill="#222">One measuring cycle per mesh point (PULSE=4, ≈ 28 s)</text>
+
+  <!-- axes -->
+  <line x1="80" y1="330" x2="940" y2="330" stroke="#333"/>
+  <text x="510" y="355" text-anchor="middle">time</text>
+
+  <!-- heater lane -->
+  <text x="70" y="78" text-anchor="end" font-weight="bold">bed heater</text>
+  <rect x="100" y="60" width="90" height="26" fill="#e63946"/>
+  <text x="145" y="78" text-anchor="middle" fill="#fff">ON full</text>
+  <rect x="190" y="60" width="740" height="26" fill="#ddd"/>
+  <text x="560" y="78" text-anchor="middle" fill="#333">OFF – the SSR does not switch, the load cells see no heating pulses</text>
+  <text x="145" y="104" text-anchor="middle" font-size="12">pulse length p</text>
+  <text x="145" y="118" text-anchor="middle" font-size="12">(computed, 0…15 s)</text>
+
+  <!-- phases -->
+  <g font-size="12">
+    <rect x="190" y="140" width="250" height="26" fill="#ffe9a8" stroke="#a07800"/>
+    <text x="315" y="157" text-anchor="middle">wait MIN_OFF = 12 s (signal settles)</text>
+    <rect x="440" y="140" width="60" height="26" fill="#cfe8ff" stroke="#3a5a8c"/>
+    <text x="470" y="157" text-anchor="middle">lower</text>
+    <rect x="500" y="140" width="80" height="26" fill="#cfe8ff" stroke="#3a5a8c"/>
+    <text x="540" y="157" text-anchor="middle">coarse 0.5 mm/s</text>
+    <rect x="580" y="140" width="250" height="26" fill="#d8f3dc" stroke="#2d6a4f"/>
+    <text x="705" y="157" text-anchor="middle">static measurement (5 µm steps)</text>
+    <rect x="830" y="140" width="100" height="26" fill="#eee" stroke="#666"/>
+    <text x="880" y="157" text-anchor="middle">lift, next XY</text>
+  </g>
+
+  <!-- temperature curve -->
+  <text x="70" y="250" text-anchor="end" font-weight="bold">bed temp</text>
+  <line x1="80" y1="250" x2="940" y2="250" stroke="#2a9d8f" stroke-dasharray="6 4"/>
+  <text x="935" y="244" text-anchor="end" fill="#2a9d8f">T_MEAS = 70 °C</text>
+  <path d="M100,262 C150,262 190,240 240,236 C300,232 380,244 440,250 C520,256 700,262 830,266 C880,268 920,268 940,268" fill="none" stroke="#e63946" stroke-width="2.5"/>
+  <circle cx="440" cy="250" r="6" fill="#000"/>
+  <text x="440" y="290" text-anchor="middle" font-size="12">T measured here</text>
+  <text x="440" y="306" text-anchor="middle" font-size="12">(after MIN_OFF)</text>
+
+  <!-- formula -->
+  <rect x="80" y="370" width="860" height="56" rx="6" fill="#f6f0ff" stroke="#5a3e8c"/>
+  <text x="510" y="392" text-anchor="middle" font-family="monospace" font-size="14">p = ( G·(T_MEAS − T_last) − R1·p_prev + L·(t_since_last + MIN_OFF + 1) ) / (R0 − L)</text>
+  <text x="510" y="414" text-anchor="middle" font-size="12">R0 = 0.183, R1 = 0.122 °C per pulse-second (heat arrives with delay), L ≈ 0.036 °C/s heat loss (adapted online), G = 0.6</text>
+</svg>
