@@ -43,7 +43,8 @@ Creality's public Klipper repositories contain only a small loader.
 
 Our printer was not in factory state when this project started (see
 [Our starting point](#our-starting-point) below). Among other things a Python source of the
-module had already been put in place of the `.pyc`. We checked it against the shipped
+module had already been put in place of the `.pyc`, from an earlier attempt of ours to modify
+the firmware. We checked it against the shipped
 bytecode: compiled with the printer's Python 3.8, all 76 functions are identical except
 `add_stepper`, which had received a small defensive change. We restored that function from
 the bytecode, so [`reference/prtouch_v2.stock.py`](../reference/prtouch_v2.stock.py) now
@@ -127,7 +128,8 @@ already had:
 * the [Creality Helper Script](https://github.com/Guilouz/Creality-Helper-Script) installed
   (Guppy Screen, Mainsail on port 4409, a few macro packages),
 * probe `speed: 2` instead of the factory 3,
-* a Python source of `prtouch_v2` in place of the compiled module, with two small changes:
+* a Python source of `prtouch_v2` in place of the compiled module (an earlier attempt of
+  ours to modify the firmware), with two small changes:
   an extra `fine_speed` option for the precision taps (default = `speed`) and
   `COARSE_HOME_Z` switched to the full `run_G28_Z(True)`; `sensorless.cfg` called
   `COARSE_HOME_Z` instead of `G28 Z`. Net effect: the stock homing procedure, at 2 mm/s,
