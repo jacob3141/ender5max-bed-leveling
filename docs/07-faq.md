@@ -34,7 +34,14 @@ Yes – the module and the configuration can only be changed with root access. C
 offers root in the screen's settings (see [Installation, step 0](05-install.md#0-enable-root-and-connect)).
 
 **Can I go back to stock?**
-Yes, see [Uninstall](05-install.md#uninstall). Keep the backup from step 1.
+Yes: `sh /usr/data/ender5max-bed-leveling/scripts/uninstall.sh` puts the stock module back
+from the backup the installer made and removes our files (see
+[Uninstall](05-install.md#uninstall)). You can install again later.
+
+**Who made this, and how reliable is it?**
+One Ender 5 Max owner, with extensive help from AI tools (Claude by Anthropic) for the
+analysis, the code and the documentation. The numbers in [results](06-results.md) were
+measured on the real printer. Nobody else has reviewed it yet – treat it as experimental.
 
 **Does it work with the stock Creality touch screen?**
 It should – everything runs inside Klipper, and the screen sends normal Klipper commands.
@@ -66,7 +73,7 @@ Run the calibration again. Different plates have a different shape and expand di
 **Is `BED_ALIGN` safe?** It drives the bed against the mechanical bottom stop with reduced
 motor current (0.6 A instead of 1.5 A); the motors slip instead of pushing hard. Check the
 position of the stop on your printer once before using it
-([step 8](05-install.md#8-check-the-bottom-stop-before-the-first-bed_align)).
+([step 6](05-install.md#6-check-the-bottom-stop-before-the-first-bed_align)).
 
 **Will a Creality firmware update remove it?** Probably – see
 [Firmware updates](05-install.md#firmware-updates).

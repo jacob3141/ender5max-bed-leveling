@@ -4,12 +4,17 @@ This guide assumes an **unmodified Ender 5 Max** – stock firmware, stock touch
 Helper Script. If you have already modified your printer, the same steps apply; the notes
 marked *modified printers* tell you what is different.
 
-> **Read this first.**
-> * This replaces the probe module of your printer. It was developed and tested on **one**
->   Ender 5 Max (Creality OS `V1.2.0.24`, board `F004`). That printer runs Guppy Screen and
->   Mainsail; **the stock Creality touch screen was not tested** with this project.
-> * Stay next to the printer during the first homing, the first `BED_ALIGN` and the first
->   calibration, with a hand on the power switch.
+> **⚠️ Experimental – read this first.**
+> * This is a hobby project. It was developed and tested on **one** Ender 5 Max (Creality OS
+>   `V1.2.0.24`, board `F004`), with **extensive help from AI tools** (Claude by Anthropic) –
+>   for the analysis of the stock module, the code and this documentation. The measurements
+>   were made on the real printer, but nobody else has reviewed the code or the guide yet.
+>   Expect mistakes.
+> * It replaces the probe module – the part that decides when the bed stops moving towards
+>   the nozzle. Stay next to the printer during the first homing, the first `BED_ALIGN` and
+>   the first calibration, with a hand on the power switch.
+> * Our printer runs Guppy Screen and Mainsail; **the stock Creality touch screen was not
+>   tested** with this project.
 > * Rooting and modifying the firmware is at your own risk; Creality's warranty terms may
 >   treat it as grounds to void the warranty ([e5m-ck.com][ck-root]).
 > * Console messages and code comments are currently in German. The messages you need to
@@ -19,11 +24,11 @@ marked *modified printers* tell you what is different.
 
 | | |
 |---|---|
-| Printer | Ender 5 Max with Creality OS. Tested only with `V1.2.0.24` (Settings → System shows the version). |
+| Printer | Ender 5 Max with Creality OS. Tested only with `V1.2.0.24` (Settings → System shows the version); the installer refuses other versions unless you pass `--force`. |
 | Root access | Step 0 below. |
 | A computer | Windows 10/11, macOS or Linux. All three have `ssh` and `scp` built in (on Windows: PowerShell). |
-| This repository | *Code → Download ZIP* on GitHub, unpack it, open a terminal in that folder. |
-| Time | ≈ 30 min installation, then ≈ 2 h for the first calibration (the printer works alone). |
+| This repository | *Code → Download ZIP* on GitHub, unpack it. |
+| Time | ≈ 15 min installation, then ≈ 2 h for the first calibration (the printer works alone). |
 
 You do **not** need the Creality Helper Script, Guppy Screen, Mainsail or Fluidd.
 
@@ -48,81 +53,95 @@ You do **not** need the Creality Helper Script, Guppy Screen, Mainsail or Fluidd
 
 Three kinds of commands appear in this guide:
 
-* shell commands (`cd`, `cp`, `mv`, …) – type them **in this SSH session on the printer**,
-* commands starting with `scp` – type them **on your computer**, in the folder of this
-  repository,
+* commands starting with `scp` – type them **on your computer**, in a terminal,
+* shell commands (`sh …`, `e5m-con`, …) – type them **in the SSH session on the printer**,
 * Klipper commands in capitals (`G28`, `BED_MESH_CALIBRATE`, …) – type them in the console of
-  Mainsail/Fluidd, or over SSH with the `gc` helper from [step 6](#6-watching-progress-and-sending-commands-without-a-web-interface).
+  Mainsail/Fluidd, or over SSH with `e5m-gc` ([step 3](#3-watching-progress-and-sending-commands-without-a-web-interface)).
 
-## 1. Back up
+## 1. Copy the repository to the printer
+
+Unpack the ZIP. On your computer, open a terminal **in the folder that contains** the unpacked
+folder and copy it to the printer (rename the folder to `ender5max-bed-leveling` first if it
+is called `ender5max-bed-leveling-main`):
+
+```sh
+scp -r ender5max-bed-leveling root@<printer-ip>:/usr/data/
+```
+
+## 2. Run the installer
 
 On the printer:
 
 ```sh
-mkdir -p /usr/data/backup-prtouch
-cp -a /usr/share/klipper/klippy/extras/prtouch_v2* /usr/data/backup-prtouch/
-cp -a /usr/data/printer_data/config /usr/data/backup-prtouch/config
+sh /usr/data/ender5max-bed-leveling/scripts/install.sh
 ```
 
-On your computer, take a copy home as well:
+The installer shows the warning above and asks you to type `yes`. Then it
+
+1. **checks** that this is an Ender 5 Max (`F004`) with the tested firmware, that the probe
+   module is the unmodified stock one (by checksum), that no print is running, that nothing
+   conflicts with your `printer.cfg` (KAMP, an existing installation, an own `PRINT_START`,
+   values stored by `SAVE_CONFIG`). If anything is wrong it stops **before changing
+   anything** and says why;
+2. **backs up** the stock probe module and your whole config folder to
+   `/usr/data/ender5max-bed-leveling-backup/`;
+3. copies our probe module into Klipper (`/usr/share/klipper/klippy/extras/`);
+4. copies the config files into a folder of their own,
+   `printer_data/config/ender5max_bed_leveling/`;
+5. adds **one** marked block at the end of `printer.cfg` – nothing else in it is changed:
+
+   ```ini
+   # >>> ender5max-bed-leveling (added by install.sh - remove with uninstall.sh)
+   [include ender5max_bed_leveling/*.cfg]
+   # <<< ender5max-bed-leveling
+   ```
+
+   Klipper merges sections with the same name and the later value wins, so the settings in
+   [`settings.cfg`](../config/settings.cfg) (probe settings, Z current and speed, bed
+   heater PWM) override the stock values without editing them;
+6. installs two console helpers, `e5m-gc` and `e5m-con` (next step);
+7. asks whether to restart Klipper – say yes. (If Klipper then reports "Failed automated
+   reset of MCU", wait a few seconds and send `FIRMWARE_RESTART`.)
+
+Keep a copy of the backup on your computer as well:
 
 ```sh
-scp -r root@<printer-ip>:/usr/data/backup-prtouch ./backup-prtouch
+scp -r root@<printer-ip>:/usr/data/ender5max-bed-leveling-backup ./ender5max-bed-leveling-backup
 ```
 
-## 2. Install the module
+Options: `--no-print-start` (you have your own `PRINT_START`), `--force` (untested firmware
+or module – only if you know what you are doing), `--yes` / `--restart` (no questions).
+Running the installer again updates the files (e.g. after downloading a newer version).
 
-On your computer:
+*Modified printers:* if you already have a `PRINT_START` macro, the installer leaves it alone
+and does not install ours; your macro must heat + soak, `G28`, `BED_MESH_PROFILE LOAD=heiss`
+and `SET_GCODE_OFFSET Z=0`. A `START_PRINT` macro (Helper Script) is not touched – make sure
+your slicer calls `PRINT_START`. KAMP (`adaptive_mesh.cfg`) must be **off**, it replaces
+`BED_MESH_CALIBRATE` as well; the installer stops if it is included.
 
-```sh
-scp klippy/extras/prtouch_v2.py klippy/extras/static_fit.py root@<printer-ip>:/usr/share/klipper/klippy/extras/
-```
+## 3. Watching progress and sending commands without a web interface
 
-On the printer, disable the compiled stock module so Python loads the new source:
+With Mainsail or Fluidd you see all messages in the console and type commands there. On a
+stock printer the installer's two helpers do the same over SSH, through Moonraker (part of
+the stock firmware):
 
-```sh
-cd /usr/share/klipper/klippy/extras
-[ -f prtouch_v2.pyc ] && mv prtouch_v2.pyc prtouch_v2.pyc.disabled
-```
+| | |
+|---|---|
+| `e5m-gc G28` | send a Klipper command (here: home) and wait until it is done |
+| `e5m-con` | show the last 30 console messages (`e5m-con 100` for more) |
+| `e5m-con -f` | follow the console live, stop with Ctrl+C |
 
-## 3. Install the configuration
+Long commands (the calibration) keep `e5m-gc` waiting until they are finished – start them
+in one SSH session and watch with `e5m-con -f` in a second one. The messages of our module
+(lines with `[STATIC_…]`) are also written to `/usr/data/printer_data/logs/klippy.log`.
 
-On your computer, copy the three config files:
+(The printer's own `curl` is a reduced version that does not understand the usual options;
+the helpers use Python instead.)
 
-```sh
-scp config/static_homing.cfg config/static_mesh.cfg config/print_start.cfg root@<printer-ip>:/usr/data/printer_data/config/
-```
-
-Then edit `printer.cfg`. The easiest way without a web interface: copy it to your computer,
-edit it with any text editor, copy it back.
-
-```sh
-scp root@<printer-ip>:/usr/data/printer_data/config/printer.cfg ./printer.cfg
-# edit ./printer.cfg
-scp ./printer.cfg root@<printer-ip>:/usr/data/printer_data/config/printer.cfg
-```
-
-What to change is in [`config/printer.cfg.snippet`](../config/printer.cfg.snippet). In short:
-
-* **Includes** at the top. A stock `printer.cfg` starts with three includes
-  (`sensorless.cfg`, `gcode_macro.cfg`, `printer_params.cfg`); add ours **below** them:
-
-  ```ini
-  [include static_mesh.cfg]
-  [include static_homing.cfg]
-  [include print_start.cfg]
-  ```
-
-* In the existing `[prtouch_v2]` section: change `speed` and add the `static_*` lines and
-  the other lines listed in the snippet. Keep all pin lines (`pres*_pins`, `step_swap_pin`, …).
-* `[printer]`: `max_z_velocity`, `max_z_accel`; `[tmc2209 stepper_z]`: `run_current`;
-  `[heater_bed]`: `pwm_cycle_time`; `[bed_mesh]`: `mesh_min`/`mesh_max` (values in the snippet).
-* Do **not** touch the block at the end that starts with `#*# <---------------------- SAVE_CONFIG`.
-
-*Modified printers:* if you already have a `PRINT_START` or `START_PRINT` macro (e.g. from
-the Helper Script), do not include `print_start.cfg`; adapt your macro instead (heat + soak,
-`G28`, `BED_MESH_PROFILE LOAD=heiss`, `SET_GCODE_OFFSET Z=0`). KAMP (`adaptive_mesh.cfg`)
-must be **off**, it replaces `BED_MESH_CALIBRATE` as well.
+*Optional:* the community [Creality Helper Script][helper] can install Mainsail or Fluidd.
+It is written for the K1 and Ender-3 V3 series; on the Ender 5 Max people use only parts of
+it ([Tombraider2006][tomb]). Removing it later requires a factory reset
+([pellcorp wiki][pellcorp-reset]).
 
 ## 4. Change the start G-code in your slicer
 
@@ -145,52 +164,13 @@ If your slicer or screen offers **"auto leveling before print"** / **"print cali
 switch it off. On the stock firmware it runs `BED_MESH_CALIBRATE`, which is now the full
 2-hour calibration.
 
-## 5. Restart Klipper
+## 5. First homing
 
-Python changes need a full Klipper restart, a `FIRMWARE_RESTART` alone keeps the old module:
-
-```sh
-/etc/init.d/S55klipper_service restart
-```
-
-If Klipper then reports "Failed automated reset of MCU", wait a few seconds and restart again.
-
-## 6. Watching progress and sending commands without a web interface
-
-With Mainsail or Fluidd you see all messages in the console and type commands there. On a
-stock printer you can do the same over SSH, through Moonraker, which is part of the stock
-firmware (port 7125). Paste these two lines into the SSH session once (they are lost when
-you log out):
-
-```sh
-gc() { curl -s -X POST -G http://127.0.0.1:7125/printer/gcode/script --data-urlencode "script=$*"; echo; }
-con() { curl -s "http://127.0.0.1:7125/server/gcode_store?count=${1:-30}" | /usr/share/klippy-env/bin/python -c 'import sys,json; [print(m["message"]) for m in json.load(sys.stdin)["result"]["gcode_store"]]'; }
-```
-
-Then:
-
-| | |
-|---|---|
-| `gc G28` | send a command (here: home) |
-| `con` | show the last 30 console messages (`con 100` for more) |
-| `while sleep 10; do clear; con 25; done` | live console view, stop with Ctrl+C |
-
-Long commands (the calibration) keep `gc` waiting until they are finished – start them in
-one SSH session and watch with `con` in a second one. The messages of our module (lines
-with `[STATIC_…]`) are also written to `/usr/data/printer_data/logs/klippy.log`.
-
-*Optional:* the community [Creality Helper Script][helper] can install Mainsail or Fluidd.
-It is written for the K1 and Ender-3 V3 series; on the Ender 5 Max people use only parts of
-it ([Tombraider2006][tomb]). Removing it later requires a factory reset
-([pellcorp wiki][pellcorp-reset]).
-
-## 7. First homing
-
-Send `G28` and watch the console (`con`): you should see
+Send `G28` (`e5m-gc G28`) and watch the console (`e5m-con`): you should see
 `[STATIC_HOME] Nullpunkt korrigiert um …` (= "zero corrected by …"). Values of a few
 hundredths of a millimetre are normal.
 
-## 8. Check the bottom stop before the first `BED_ALIGN`
+## 6. Check the bottom stop before the first `BED_ALIGN`
 
 `BED_ALIGN` squares the bed by driving it 12 mm beyond Z 406 against the bottom stop with
 reduced current (0.6 A). On our printer the stop is at ≈ Z 412. **Verify this on your
@@ -203,10 +183,10 @@ FORCE_MOVE STEPPER=stepper_z DISTANCE=1 VELOCITY=1      ; repeat, watch both sid
 ```
 
 Watch when both sides of the bed touch the bottom. Adjust `variable_over` in
-`[gcode_macro BED_ALIGN]` (`static_mesh.cfg`) if your stop is somewhere else. Afterwards
-`SET_TMC_CURRENT STEPPER=stepper_z CURRENT=1.5` and `G28`.
+`[gcode_macro BED_ALIGN]` (`config/static_mesh.cfg`, then run the installer again) if your
+stop is somewhere else. Afterwards `SET_TMC_CURRENT STEPPER=stepper_z CURRENT=1.5` and `G28`.
 
-## 9. Calibrate the mesh
+## 7. Calibrate the mesh
 
 ```
 BED_MESH_CALIBRATE            ; 2 runs (default), ~1¾ h
@@ -221,7 +201,7 @@ The command squares the bed, heats to 70 °C (nozzle 150 °C), soaks 5 min, home
 `G29`, which calls `BED_MESH_CALIBRATE` – so it should start this calibration too. **Not
 tested**; use the command above if you can.
 
-Check the end of the console output (`con 60`):
+Check the end of the console output (`e5m-con 60`):
 
 * `Einzelstreuung` (single-measurement scatter) – should be below ~0.01 mm,
 * `gueltige Werte pro Punkt min` (minimum valid values per point) – ideally ≥ 1,
@@ -231,7 +211,7 @@ Only one hot mesh is stored. If you mostly print at a different bed temperature,
 at that temperature (`BED_MESH_CALIBRATE BED_TEMP=60`) – the bed changes its shape with
 temperature (see [6.3](06-results.md#63-temperature)).
 
-## 10. First print
+## 8. First print
 
 Set the **Z offset on the stock screen to 0** – the homing measures the real contact, no
 offset is needed. (On our printer the screen's value is stored in
@@ -260,25 +240,42 @@ the problem – run the calibration again.
 On the printer:
 
 ```sh
-cd /usr/share/klipper/klippy/extras
-rm prtouch_v2.py static_fit.py
-mv prtouch_v2.pyc.disabled prtouch_v2.pyc
-cp /usr/data/backup-prtouch/config/printer.cfg /usr/data/printer_data/config/printer.cfg
-rm /usr/data/printer_data/config/static_homing.cfg /usr/data/printer_data/config/static_mesh.cfg /usr/data/printer_data/config/print_start.cfg
-/etc/init.d/S55klipper_service restart
+sh /usr/data/ender5max-bed-leveling/scripts/uninstall.sh
 ```
 
-Restoring the old `printer.cfg` also restores its old mesh and settings. Put the slicer's
-original start G-code back (OrcaSlicer: select the printer profile again or copy it from
-the [profile][orca-e5m]).
+It removes the include block from `printer.cfg`, deletes
+`printer_data/config/ender5max_bed_leveling/`, removes our module, puts the stock module
+back from the backup and offers to restart Klipper. Everything else in `printer.cfg` stays
+as it is; the `heiss` mesh remains stored in the `SAVE_CONFIG` block but is no longer used.
+With `--restore-printer-cfg` it also puts back the `printer.cfg` from before the first
+installation (everything saved since then – e.g. a new input shaper calibration – is lost).
+A copy of the current `printer.cfg` is always kept in the backup folder.
+
+Afterwards put the slicer's original start G-code back (OrcaSlicer: select the printer
+profile again or copy it from the [profile][orca-e5m]) and run the stock leveling once. You
+can install again at any time.
+
+We tested install → update → uninstall on a copy of the stock files on the printer: after
+uninstalling, module and configuration were byte-identical to the stock files.
 
 ## Firmware updates
 
 A Creality firmware update will most likely replace the probe module and may reset
-configuration files – we have not tried it. After an update, check whether
-`/usr/share/klipper/klippy/extras/prtouch_v2.pyc` is back and `G28` no longer prints
-`[STATIC_HOME]`; if so, repeat steps 2–5 (your mesh is in `printer.cfg`, check that it is
-still there).
+configuration files – we have not tried it. **Uninstall before an update**, update, then
+run the installer again: it checks whether the new stock module is still the tested one and
+refuses otherwise. If you updated without uninstalling, simply run the installer again – it
+notices that the stock module is back and makes a new backup of it.
+
+## Manual installation
+
+If you prefer to do it by hand, or your printer is too different for the installer: back up
+`/usr/share/klipper/klippy/extras/prtouch_v2.pyc` and your config folder, copy
+`klippy/extras/prtouch_v2.py` and `static_fit.py` to `/usr/share/klipper/klippy/extras/`,
+move the stock `prtouch_v2.pyc` out of that folder (Python must load the new source), copy the
+four files from `config/` into `printer_data/config/ender5max_bed_leveling/`, add the include
+block shown in step 2 at the end of `printer.cfg` (above the `SAVE_CONFIG` block) and restart
+Klipper with `/etc/init.d/S55klipper_service restart`. A `FIRMWARE_RESTART` alone keeps the
+old module loaded.
 
 [ck-root]: https://www.e5m-ck.com/?page_id=189
 [ck-ssh]: https://www.e5m-ck.com/?page_id=234

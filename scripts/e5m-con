@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+# e5m-con – show the Klipper console through Moonraker (for printers without a web interface)
+#
+#   e5m-con          last 30 messages
+#   e5m-con 100      last 100 messages
+#   e5m-con -f       follow: print new messages as they arrive (stop with Ctrl+C)
+import sys, json, time, urllib.request, urllib.error
+
+URL = "http://127.0.0.1:7125/server/gcode_store?count=%d"
+
+
+def fetch(count):
+    with urllib.request.urlopen(URL % count) as r:
+        return json.load(r)["result"]["gcode_store"]
+
+
+def show(m):
+    stamp = time.strftime("%H:%M:%S", time.localtime(m["time"]))
+    print("%s  %s" % (stamp, m["message"]), flush=True)
+
+
+args = sys.argv[1:]
+follow = "-f" in args
+nums = [a for a in args if a.isdigit()]
+count = int(nums[0]) if nums else 30
+try:
+    last = 0.0
+    for m in fetch(count):
+        show(m)
+        last = m["time"]
+    while follow:
+        time.sleep(3)
+        for m in fetch(100):
+            if m["time"] > last:
+                show(m)
+                last = m["time"]
+except KeyboardInterrupt:
+    pass
+except urllib.error.URLError as e:
+    sys.exit("Moonraker not reachable (%s)" % e.reason)
