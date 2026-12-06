@@ -36,34 +36,55 @@ flowchart TB
     PC -.configures.-> PR & BM
 ```
 
-`prtouch_v2.py` is the heart: it talks to both MCUs, runs the probe moves, evaluates the
-force curve and acts as the "probe" for Klipper's `bed_mesh`. Creality publishes only a
-small loader for it (the real logic ships as a compiled library); the printer we worked on
-carried the full Python source (`PR_VERSION = 307`, GPLv3 header by Creality), which is the
-base of this project.
+`prtouch_v2` is the heart: it talks to both MCUs, runs the probe moves, evaluates the
+force curve and acts as the "probe" for Klipper's `bed_mesh`. Creality OS ships it
+**compiled** (`prtouch_v2.pyc`, `PR_VERSION = 307`, plus `prtouch_v2_wrapper….so`);
+Creality's public Klipper repositories contain only a small loader.
+
+Our printer was not in factory state when this project started (see
+[Our starting point](#our-starting-point) below). Among other things a Python source of the
+module had already been put in place of the `.pyc`. We checked it against the shipped
+bytecode: compiled with the printer's Python 3.8, all 76 functions are identical except
+`add_stepper`, which had received a small defensive change. We restored that function from
+the bytecode, so [`reference/prtouch_v2.stock.py`](../reference/prtouch_v2.stock.py) now
+compiles to exactly the factory `.pyc` (76 / 76 functions, same bytecode and constants).
+It is the base of this project; all descriptions on this page refer to it and to the
+factory configuration in `/usr/share/klipper/config/F004/` on the printer.
 
 ## Stock homing (`G28`)
+
+Creality patched Klipper's `extras/homing.py`: `G28 Z` does not use a normal endstop
+(`stepper_z` has a TMC virtual endstop configured, but it is never used for Z) – it calls
+`probe.mcu_probe.run_G28_Z()` directly. The factory `sensorless.cfg` reaches it via
+`homing_override` → `_HOME_Z` → `G28 Z`.
 
 ```mermaid
 flowchart TD
     A[G28] --> B{z_ready == 1?}
     B -- yes --> Z[Z is NOT probed again<br/>old zero is kept]
-    B -- no --> C[park XY at centre]
-    C --> D["COARSE_HOME_Z → run_G28_Z(accurate=False)"]
-    D --> E[random spot 4–8 mm from centre]
-    E --> F[move bed up at 2× probe speed<br/>trigger threshold ×2]
+    B -- no --> C["park XY at centre<br/>G28 Z → run_G28_Z(accurate=True)"]
+    C --> W[nozzle hotter than hot_min_temp + 5?<br/>→ cool it down first]
+    W --> E[coarse: random spot 4–8 mm from centre]
+    E --> F[bed up at 2× probe speed, 6 mm/s<br/>trigger threshold ×2]
     F --> G{3 consistent taps?}
     G -- no, up to 20× --> F
-    G -- yes --> H[Z = 0 at the coarse trigger point<br/>z_ready = 1]
+    G -- yes --> P[precision: spot ±1 mm from centre<br/>run_step_prtouch: up to 5 dynamic taps at 3 mm/s, median]
+    P --> K[check tap: |z| > 1 mm?]
+    K -- yes, up to 3× --> P
+    K -- no --> H[Z = 0 at the precision result<br/>nozzle back to its old target, z_ready = 1]
 ```
 
 Important details from the source:
 
-* `COARSE_HOME_Z` calls `run_G28_Z(False)`: **only the coarse probe** is used for the zero.
-  The more precise second stage in `run_G28_Z` is skipped.
+* The zero comes from **dynamic** taps at the factory probe speed (3 mm/s), the median of
+  up to 5. The check tap only rejects gross errors (> 1 mm).
+* The probing spot is **random** (±1 mm around the centre), so two homings never measure
+  the same point.
 * As long as `z_ready` is set, `G28` does not touch Z at all. Home cold, heat the bed, home
   again → the cold zero is still used.
 * The bed heater keeps running during homing.
+* `COARSE_HOME_Z` (`run_G28_Z(False)`, coarse stage only) also exists as a command but is
+  not used by the factory macros.
 
 ## Stock mesh (`BED_MESH_CALIBRATE`)
 
@@ -97,3 +118,22 @@ flowchart TD
 The weak spots: the knee depends on filter settings and on how steep the contact is, the
 sampling interval is 0.036 mm of travel at 3 mm/s, and heater noise/drift goes straight into the
 curve. See [1. The problem](01-the-problem.md) for the measured consequences.
+
+## Our starting point
+
+This project did **not** start from a factory-fresh printer. Before it began, our printer
+already had:
+
+* the [Creality Helper Script](https://github.com/Guilouz/Creality-Helper-Script) installed
+  (Guppy Screen, Mainsail on port 4409, a few macro packages),
+* probe `speed: 2` instead of the factory 3,
+* a Python source of `prtouch_v2` in place of the compiled module, with two small changes:
+  an extra `fine_speed` option for the precision taps (default = `speed`) and
+  `COARSE_HOME_Z` switched to the full `run_G28_Z(True)`; `sensorless.cfg` called
+  `COARSE_HOME_Z` instead of `G28 Z`. Net effect: the stock homing procedure, at 2 mm/s,
+* a defensive change in `add_stepper` (no functional effect).
+
+The measurements on [page 1](01-the-problem.md) labelled "stock" were taken with the stock
+probing algorithm in this state, i.e. slower than factory (1–2 mm/s instead of 3 mm/s). Everything described as
+"stock" on this page is the factory state (see the top of this page for how we verified it).
+This repository installs over either state: it replaces the module and the Z homing macro.

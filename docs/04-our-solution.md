@@ -168,7 +168,7 @@ flowchart TD
     A[G28] --> B[home X, Y]
     B --> C[park at bed centre]
     C --> D["STATIC_HOME_Z<br/>(no z_ready shortcut – Z is ALWAYS probed)"]
-    D --> E[coarse: stock run_G28_Z at 1 mm/s]
+    D --> E["coarse: coarse stage of stock run_G28_Z at 1 mm/s"]
     E --> F[exact: thermal cycle + static measurement<br/>at the centre, up to 3 attempts]
     F --> G{valid?}
     G -- yes --> H[Z = 0 at the measured contact]
@@ -251,7 +251,7 @@ tilt.
 | | Stock | Ours |
 |---|---|---|
 | Single hot measurement | ±0.03 mm, outliers +0.07 | ±0.002–0.006 mm (repeat of the same point) |
-| Homing | coarse tap, skipped when already homed | static hot measurement every time |
+| Homing | dynamic taps (median of up to 5), heater on, skipped when already homed | static hot measurement every time |
 | Mesh | dynamic taps, heater on, uncontrolled temperature | static, heater off, 70 ± 0.5 °C, quality checks, 2 runs fitted |
 | Mesh error (estimated from the fit) | – | ≈ 0.004–0.005 mm |
 | Bed tilt | undetected | squared before every calibration |

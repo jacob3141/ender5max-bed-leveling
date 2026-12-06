@@ -9,7 +9,7 @@ without touching the Z offset.
 | Contact detection | while moving, 12 ms samples, filtered knee | at standstill, 5 µm steps, averaged force, line-fit intersection |
 | Heater during probing | on | off, measured at a controlled 70 °C |
 | Single hot measurement | ±0.03 mm, outliers +0.07 mm | ±0.002–0.006 mm |
-| Homing | coarse tap, skipped if Z already homed | exact hot measurement on every `G28` |
+| Homing | dynamic taps (median of up to 5), heater on, skipped if Z already homed | exact hot measurement on every `G28` |
 | Mesh | quick, noisy, at an uncontrolled temperature | 9 × 9, 2 runs, quality checks, least-squares fit (≈ ±0.005 mm) |
 | Bed tilt (2 Z motors on 1 driver) | undetected | squared mechanically before every calibration |
 
@@ -33,7 +33,7 @@ config/static_mesh.cfg           BED_ALIGN + BED_MESH_CALIBRATE override
 config/print_start.cfg           example PRINT_START (soak, home hot, load mesh, Z offset)
 config/printer.cfg.snippet       lines to merge into printer.cfg
 patches/prtouch_v2.diff          our changes against the base module
-reference/prtouch_v2.stock.py    the base module (Creality, PR_VERSION 307)
+reference/prtouch_v2.stock.py    the base module (Creality, PR_VERSION 307; compiles to the factory .pyc)
 docs/                            documentation and diagrams
 ```
 

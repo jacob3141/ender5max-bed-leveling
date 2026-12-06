@@ -10,7 +10,7 @@
 
 * Root SSH access to the printer.
 * Klipper's Python environment with numpy (`/usr/share/klippy-env/bin/python -c "import numpy"`
-  – present on the stock firmware we used).
+  – present in the firmware we used).
 * Moonraker/Mainsail or Fluidd is recommended to watch the console.
 
 ## 1. Back up

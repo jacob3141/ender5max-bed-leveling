@@ -336,15 +336,10 @@ class PRTouchEndstopWrapper:
         return 0
     
     def add_stepper(self, stepper):
-        if not hasattr(self, 'steppers') or self.steppers is None:
-            self.steppers = []
-        if stepper not in self.steppers:
-            self.steppers.append(stepper)
-        try:
-            if len(self.steppers) > 0:
-                self.mm_per_step = self.steppers[0].get_step_dist() * self.step_base
-        except Exception:
-            pass
+        self.mm_per_step = self.steppers[0].get_step_dist() * self.step_base
+        if stepper in self.steppers:
+            return
+        self.steppers.append(stepper)
 
     def get_steppers(self):
         return list(self.steppers)

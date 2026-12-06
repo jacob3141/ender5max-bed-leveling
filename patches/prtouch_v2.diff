@@ -1,5 +1,5 @@
---- reference/prtouch_v2.stock.py	2026-12-06 01:39:28.850240600 +0100
-+++ klippy/extras/prtouch_v2.py	2026-12-06 01:39:28.190558100 +0100
+--- reference/prtouch_v2.stock.py
++++ klippy/extras/prtouch_v2.py
 @@ -7,6 +7,8 @@
  import time
  import socket
@@ -87,7 +87,27 @@
          self.gcode.register_command('TRIG_TEST', self.cmd_TRIG_TEST, desc=self.cmd_TRIG_TEST_help)    
          self.gcode.register_command('CHECK_BED_MESH', self.cmd_CHECK_BED_MESH, desc=self.cmd_CHECK_BED_MESH_help)
          self.gcode.register_command('PRTOUCH_READY', self.cmd_PRTOUCH_READY, desc=self.cmd_PRTOUCH_READY_help)     
-@@ -871,8 +919,754 @@
+@@ -336,10 +384,15 @@
+         return 0
+     
+     def add_stepper(self, stepper):
+-        self.mm_per_step = self.steppers[0].get_step_dist() * self.step_base
+-        if stepper in self.steppers:
+-            return
+-        self.steppers.append(stepper)
++        if not hasattr(self, 'steppers') or self.steppers is None:
++            self.steppers = []
++        if stepper not in self.steppers:
++            self.steppers.append(stepper)
++        try:
++            if len(self.steppers) > 0:
++                self.mm_per_step = self.steppers[0].get_step_dist() * self.step_base
++        except Exception:
++            pass
+ 
+     def get_steppers(self):
+         return list(self.steppers)
+@@ -866,8 +919,754 @@
              self.start_step_prtouch_cmd.send([self.step_oid, run_dir, self.tri_send_ms, step_cnt, step_us, acc_ctl, self.low_spd_nul, self.send_step_duty, 0])
          pass
  
@@ -842,7 +862,7 @@
          if not tri_min_hold or not tri_max_hold:
              tri_min_hold = self.tri_min_hold
              tri_max_hold = self.tri_max_hold
-@@ -931,7 +1725,17 @@
+@@ -926,7 +1725,17 @@
                  break
          res_z.sort()
          self.print_ary('RES_Z', res_z, len(res_z))
@@ -861,7 +881,7 @@
  
      def run_gap_prtouch(self, zero_pos=0, valid_ch=0):
          now_pos = self.toolhead.get_position()
-@@ -1515,7 +2319,7 @@
+@@ -1510,7 +2319,7 @@
          if not accurate:
              return    
          # 3. Normal probe z    
@@ -870,7 +890,7 @@
          self.best_above_z = old_best_above_z
          
          for i in range(3):
-@@ -1758,7 +2562,7 @@
+@@ -1753,7 +2562,7 @@
  
      cmd_COARSE_HOME_Z_help = "Coarse home z"  
      def cmd_COARSE_HOME_Z(self, gcmd):
