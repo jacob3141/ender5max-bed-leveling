@@ -10,7 +10,7 @@ without touching the Z offset.
 | Heater during probing | on | off, measured at a controlled 70 °C |
 | Single hot measurement | ±0.03 mm, outliers +0.07 mm | ±0.002–0.006 mm |
 | Homing | dynamic taps (median of up to 5), heater on, skipped if Z already homed | exact hot measurement on every `G28` |
-| Mesh | quick, noisy, at an uncontrolled temperature | 9 × 9, 2 runs, quality checks, least-squares fit (≈ ±0.005 mm) |
+| Mesh | quick, noisy, at an uncontrolled temperature | 9 × 9, 2 runs, quality checks, least-squares fit (measured ≈ 0.003 mm) |
 | Bed tilt (2 Z motors on 1 driver) | undetected | squared mechanically before every calibration |
 
 ![dynamic vs static probing](docs/img/dynamic_vs_static.svg)
@@ -22,6 +22,7 @@ without touching the Z offset.
 3. [How the stock firmware is built](docs/03-stock-firmware.md)
 4. [Our solution in detail](docs/04-our-solution.md)
 5. [Installation and use](docs/05-install.md)
+6. [Measured results](docs/06-results.md)
 
 ## Repository layout
 

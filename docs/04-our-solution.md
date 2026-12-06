@@ -253,7 +253,7 @@ tilt.
 | Single hot measurement | ±0.03 mm, outliers +0.07 | ±0.002–0.006 mm (repeat of the same point) |
 | Homing | dynamic taps (median of up to 5), heater on, skipped when already homed | static hot measurement every time |
 | Mesh | dynamic taps, heater on, uncontrolled temperature | static, heater off, 70 ± 0.5 °C, quality checks, 2 runs fitted |
-| Mesh error (estimated from the fit) | – | ≈ 0.004–0.005 mm |
+| Mesh error (estimated from the fit) | – | ≈ 0.003 mm (6 Dec calibration, see [6. Results](06-results.md)) |
 | Bed tilt | undetected | squared before every calibration |
 
 With the first version of this approach (glass plate, 6 × 6 mesh, before the
