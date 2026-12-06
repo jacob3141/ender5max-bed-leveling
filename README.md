@@ -31,7 +31,7 @@ klippy/extras/prtouch_v2.py      probe module (Creality's source + our static pr
 klippy/extras/static_fit.py      least-squares averaging of mesh runs
 config/static_homing.cfg         G28 → static hot Z homing
 config/static_mesh.cfg           BED_ALIGN + BED_MESH_CALIBRATE override
-config/print_start.cfg           example PRINT_START (soak, home hot, load mesh, Z offset)
+config/print_start.cfg           example PRINT_START (soak, home hot, load mesh)
 config/printer.cfg.snippet       lines to merge into printer.cfg
 patches/prtouch_v2.diff          our changes against the base module
 reference/prtouch_v2.stock.py    the base module (Creality, PR_VERSION 307; compiles to the factory .pyc)

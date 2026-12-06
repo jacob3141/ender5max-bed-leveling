@@ -17,8 +17,7 @@ flowchart LR
         P[PRINT_START] --> P1[heat bed, soak 5 min]
         P1 --> P2[G28 = static hot homing]
         P2 --> P3[load profile 'heiss']
-        P3 --> P4[Z offset 0.03]
-        P4 --> P5[print]
+        P3 --> P5[print]
     end
     A6 -. stored mesh .-> P3
 ```
@@ -240,7 +239,10 @@ tilt.
 1. Heat the bed, nozzle only to 150 °C (no ooze), **soak 5 min**.
 2. `G28` – static hot homing as above.
 3. `BED_MESH_PROFILE LOAD=heiss` (aborts if the profile is missing).
-4. `SET_GCODE_OFFSET Z=0.03` – first-layer offset found in test prints (soaked bed).
+4. `SET_GCODE_OFFSET Z=0` – no Z offset: the static homing measures the real contact, so Z = 0
+   is the bed surface. This also clears babysteps left over from the previous print.
+   (Until 6 Dec we used 0.03 mm, found in test prints on the glass plate.) `Z_OFFSET=…` can
+   still be passed for tests.
 5. Heat the nozzle to printing temperature while it rests on the bed at the priming start,
    prime line, go.
 

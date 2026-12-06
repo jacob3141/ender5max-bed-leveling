@@ -49,7 +49,7 @@ Copy `config/static_homing.cfg` and `config/static_mesh.cfg` to
 * Z current, Z speed limits, bed heater PWM period.
 
 Replace your `PRINT_START` with the one in [`config/print_start.cfg`](../config/print_start.cfg)
-or adapt yours: heat + soak, `G28`, `BED_MESH_PROFILE LOAD=heiss`, Z offset.
+or adapt yours: heat + soak, `G28`, `BED_MESH_PROFILE LOAD=heiss`, `SET_GCODE_OFFSET Z=0`.
 
 ## 4. Restart
 
@@ -97,8 +97,9 @@ Check the end of the console output:
 
 ## 8. First print
 
-Print a large single-layer test. If the first layer is too thin/thick everywhere, change
-the `Z_OFFSET` default in `PRINT_START` (ours: 0.03 mm). If it is wrong only in some areas,
+Print a large single-layer test. No Z offset is needed (ours: 0). If the first layer is too
+thin/thick everywhere, the homing or the soak usually differs from the calibration; for a
+test, `PRINT_START Z_OFFSET=…` shifts it. If it is wrong only in some areas,
 the mesh is the problem – re-run the calibration.
 
 ## Commands
