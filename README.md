@@ -15,6 +15,21 @@ without touching the Z offset.
 
 ![dynamic vs static probing](docs/img/dynamic_vs_static.svg)
 
+## Is this for me?
+
+* You have an **Ender 5 Max** – stock is fine, no Helper Script or other mods needed.
+* Your first layer is good in one print and bad in the next, or good in some areas and bad
+  in others, and you keep changing the Z offset.
+* You are comfortable with copying files over SSH and editing a text file. The
+  [installation guide](docs/05-install.md) explains every step, including enabling root.
+
+What changes for you afterwards: one calibration of about 2 hours (the printer does it
+alone), a slicer start G-code of one line, and every print starts with 5 minutes of bed soak
+and a careful hot homing. No Z offset to fiddle with.
+
+New here? Read [7. FAQ and glossary](docs/07-faq.md) first, then
+[5. Installation](docs/05-install.md).
+
 ## Documentation
 
 1. [What is wrong with the stock bed leveling](docs/01-the-problem.md)
@@ -23,6 +38,7 @@ without touching the Z offset.
 4. [Our solution in detail](docs/04-our-solution.md)
 5. [Installation and use](docs/05-install.md)
 6. [Measured results](docs/06-results.md)
+7. [FAQ, glossary and troubleshooting](docs/07-faq.md)
 
 ## Repository layout
 
@@ -31,7 +47,7 @@ klippy/extras/prtouch_v2.py      probe module (Creality's source + our static pr
 klippy/extras/static_fit.py      least-squares averaging of mesh runs
 config/static_homing.cfg         G28 → static hot Z homing
 config/static_mesh.cfg           BED_ALIGN + BED_MESH_CALIBRATE override
-config/print_start.cfg           example PRINT_START (soak, home hot, load mesh)
+config/print_start.cfg           PRINT_START for the slicer (soak, home hot, load mesh)
 config/printer.cfg.snippet       lines to merge into printer.cfg
 patches/prtouch_v2.diff          our changes against the base module
 reference/prtouch_v2.stock.py    the base module (Creality, PR_VERSION 307; compiles to the factory .pyc)
@@ -41,7 +57,8 @@ docs/                            documentation and diagrams
 ## Status
 
 * Developed and tested on one Ender 5 Max, Creality OS `V1.2.0.24`, with a glass plate and
-  later a resin build plate.
+  later a resin build plate. That printer runs Guppy Screen and Mainsail; the **stock
+  Creality touch screen has not been tested** – reports welcome.
 * Use at your own risk. Stay at the printer during the first runs.
 * Console messages and code comments are in German for now.
 

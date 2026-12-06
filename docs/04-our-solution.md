@@ -236,6 +236,9 @@ tilt.
 
 ## 4.9 Printing (`PRINT_START`)
 
+`PRINT_START` is called from the slicer's start G-code (one line, see
+[installation step 4](05-install.md#4-change-the-start-g-code-in-your-slicer)).
+
 1. Heat the bed, nozzle only to 150 °C (no ooze), **soak 5 min**.
 2. `G28` – static hot homing as above.
 3. `BED_MESH_PROFILE LOAD=heiss` (aborts if the profile is missing).

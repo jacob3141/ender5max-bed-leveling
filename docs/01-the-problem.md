@@ -28,12 +28,45 @@ firmware gets a lot of it wrong.
 | 6 | **Springy bed mounting.** The plate sits on springs ~3 cm inside the load cells. At the edges the plate gives way under the probing force. | Coarse taps at the edge read up to 0.12 mm too deep. |
 | 7 | **Mesh post-processing.** After probing, Creality adds a fixed "nozzle expansion" value (`noz_ex_com`) to every point and shifts the whole mesh so the centre is at least that value. | Not wrong as such, but invisible: the mesh you see is not what was measured. We keep it on purpose (+0.085 mm) and document it. |
 
+On a stock printer cause 3 is built in: the factory leveling macros (`G29`,
+`PRINT_CALIBRATION_EXT` in `gcode_macro.cfg`) pass the factory default bed temperature of
+**45 °C** (`variable_default_bed_temp: 45`) as the bed limit to the nozzle cleaning step
+before the mesh, and owners report that the screen's leveling waits until the bed has
+cooled down to 45 °C ([Creality forum][f-warp]). The factory mesh is 8 × 8 points
+(`probe_count: 8,8`). Most people print PETG/ABS at 70–90 °C.
+
 Causes 1 and 2 make every single measurement noisy. Causes 3 and 4 make the *whole*
 mesh wrong by a temperature-dependent amount. Cause 5 adds a tilt that slowly gets worse.
 Cause 6 breaks the edges. Together they explain why "it worked yesterday" is so common
 with this printer.
 
 ![Mechanics](img/mechanics.svg)
+
+## What other owners report
+
+The same symptoms come up again and again in the Creality forum's Ender 5 Max section:
+
+* "auto levelling fixes nothing", the mesh looks "way off"; replies recommend leveling with a
+  hot, soaked bed ([thread 53430][f-53430], [thread 34112][f-34112]),
+* good and bad areas on the same first layer, nozzle digging into the plate in some spots
+  ([thread 52066][f-52066]),
+* "the first layer prints the best … but still not good" with a Z offset found by trial
+  ([thread 37148][f-37148]),
+* prints at 90 °C on a mesh measured at 45 °C ([thread 34044][f-warp]),
+* the bed heater: it runs from mains and is switched about 10 times per second; a longer
+  `pwm_cycle_time` (0.3 s) is a known community fix ([printer-hub.com][ph-mods]) – we use
+  the same value for a different reason (fewer disturbances of the load cells).
+
+The usual community fixes are physical (shims under the plate, PEI or aluminium plates) or a
+different probe (Cartographer, Beacon). This project keeps the stock hardware and fixes the
+measurement instead.
+
+[f-warp]: https://forum.creality.com/t/5max-bed-warp/34044
+[f-53430]: https://forum.creality.com/t/ender-5-max-bed-levelling-issues/53430
+[f-34112]: https://forum.creality.com/t/ender-5-max-bed-leveling/34112
+[f-52066]: https://forum.creality.com/t/ender-5-max-problem-with-uneven-first-layer/52066
+[f-37148]: https://forum.creality.com/t/ender-5-max-bed-mesh-1st-layer-fix-question/37148
+[ph-mods]: https://printer-hub.com/posts/creality-ender-5-max-best-mods
 
 ## What a good solution has to do
 

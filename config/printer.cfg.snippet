@@ -7,10 +7,11 @@
 [include sensorless.cfg]
 [include gcode_macro.cfg]
 [include printer_params.cfg]
-[include GuppyScreen/*.cfg]            # only if you use Guppy Screen
-#[include adaptive_mesh.cfg]           # KAMP must be OFF: it also renames BED_MESH_CALIBRATE
+#[include GuppyScreen/*.cfg]           # only if you installed Guppy Screen
+#[include adaptive_mesh.cfg]           # only on modified printers: KAMP must be OFF, it also renames BED_MESH_CALIBRATE
 [include static_mesh.cfg]              # BED_ALIGN + BED_MESH_CALIBRATE override
 [include static_homing.cfg]            # every G28 probes Z with the static method
+[include print_start.cfg]              # PRINT_START for the slicer (skip if you already have your own)
 
 # 2) prtouch_v2: add these lines to your existing [prtouch_v2] section
 [prtouch_v2]
